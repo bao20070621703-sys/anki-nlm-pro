@@ -2,6 +2,7 @@ import { classifyTopic, detectEntryType } from './classifier';
 import { CefrLevel, ParsedEntry, ParseResult, SkippedItem } from './types';
 
 const VIETNAMESE_CHAR_REGEX = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+const NON_LATIN_SCRIPT_REGEX = /[\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0900-\u097f\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
 const URL_REGEX = /^https?:\/\/\S+$/i;
 const INLINE_MARKDOWN_LINK_REGEX = /\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i;
 const INLINE_URL_REGEX = /(https?:\/\/[^\s)]+)/i;
@@ -112,6 +113,7 @@ function isValidVocabWord(word: string): boolean {
   if (!w || w.length > 90) return false;
   if (w.split(/\s+/).length > 9) return false;
   if (VIETNAMESE_CHAR_REGEX.test(w)) return false;
+  if (NON_LATIN_SCRIPT_REGEX.test(w)) return false;
   if (/https?:\/\//i.test(w)) return false;
   if (/^[\(\[]/.test(w)) return false;
   if (/[.:;!?]$/.test(w) && w.split(/\s+/).length >= 4) return false;
@@ -122,7 +124,8 @@ function isValidVocabWord(word: string): boolean {
   ) {
     return false;
   }
-  if (!/[A-Za-z]/.test(w)) return false;
+  // Must consist strictly of English letters, spaces, hyphens, apostrophes, slashes
+  if (!/^[A-Za-z][A-Za-z\s'’/-]*$/.test(w)) return false;
   return true;
 }
 
@@ -170,9 +173,9 @@ function extractInlineDerived(meaningText: string): {
     const seg = arrowParts[i].trim();
     if (!seg) continue;
 
-    // Match: "erosion(n) xói mòn" or "erosion (noun): xói mòn" or "erosion - xói mòn"
+    // Only split into a separate derived card when explicitly tagged with a POS marker like `erosion(n)` or `erosion (noun)`
     const m = seg.match(
-      /^([A-Za-z][A-Za-z\s'’-]{0,45}?)\s*(?:\(([^()]{1,25})\))?\s*(?:[:：]|[-–—])?\s*(.*)$/
+      /^([A-Za-z][A-Za-z\s'’-]{0,45}?)\s*\((n\.?|v\.?|adj\.?|adv\.?|noun|verb|adjective|adverb|idiom|phrase|phrasal verb)\)\s*(?:[:：]|[-–—])?\s*(.*)$/i
     );
     if (m) {
       const candidateWord = cleanWordToken(m[1]);
@@ -512,16 +515,20 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
       continue;
     }
 
-    // 5. Unrecognized standalone line -> report explicitly in skipped list
-    skipped.push({
-      raw: line,
-      reasonVi: VIETNAMESE_CHAR_REGEX.test(stripped)
-        ? 'Dòng tiếng Việt thuần (không có từ tiếng Anh)'
-        : 'Không nhận diện được định dạng từ vựng hợp lệ',
-      reasonEn: VIETNAMESE_CHAR_REGEX.test(stripped)
-        ? 'Vietnamese-only line (no English term)'
-        : 'Unrecognized vocabulary line format',
-    });
+    // 5. Non-English script -> report error explicitly; pure Vietnamese line -> ignore cleanly
+    if (NON_LATIN_SCRIPT_REGEX.test(stripped)) {
+      skipped.push({
+        raw: line,
+        reasonVi: 'Ngôn ngữ không phải tiếng Anh — chỉ hỗ trợ từ vựng tiếng Anh',
+        reasonEn: 'Non-English language detected — only English vocabulary is supported',
+      });
+    } else if (!VIETNAMESE_CHAR_REGEX.test(stripped)) {
+      skipped.push({
+        raw: line,
+        reasonVi: 'Không nhận diện được định dạng từ tiếng Anh hợp lệ',
+        reasonEn: 'Unrecognized English vocabulary format',
+      });
+    }
   }
 
   if (current.word) flush();
@@ -662,15 +669,17 @@ export function parseVocabularyDetailed(text: string): ParseResult {
       const parsed = parseSingleLine(trimmed);
       if (parsed) {
         rawEntries.push(parsed);
-      } else {
+      } else if (NON_LATIN_SCRIPT_REGEX.test(trimmed)) {
         skipped.push({
           raw: trimmed,
-          reasonVi: VIETNAMESE_CHAR_REGEX.test(trimmed)
-            ? 'Dòng tiếng Việt (không phải từ vựng tiếng Anh)'
-            : 'Không thể nhận diện định dạng từ vựng',
-          reasonEn: VIETNAMESE_CHAR_REGEX.test(trimmed)
-            ? 'Vietnamese line (not an English term)'
-            : 'Unrecognized vocabulary format',
+          reasonVi: 'Ngôn ngữ không phải tiếng Anh — chỉ hỗ trợ từ vựng tiếng Anh',
+          reasonEn: 'Non-English language detected — only English vocabulary is supported',
+        });
+      } else if (!VIETNAMESE_CHAR_REGEX.test(trimmed)) {
+        skipped.push({
+          raw: trimmed,
+          reasonVi: 'Không thể nhận diện từ tiếng Anh hợp lệ',
+          reasonEn: 'Not a valid English term',
         });
       }
     }

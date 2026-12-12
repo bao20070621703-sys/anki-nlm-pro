@@ -305,16 +305,18 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     entry.example || secondaryFreeDict.example || wiktionaryData.example || '';
   const combinedVi = entry.vietnameseMeaning || viMeaning || '';
 
-  // Reject unrecognizable / misspelled words that have neither user-provided definitions nor any dictionary/translation match
-  const hasAnyValidMeaning = Boolean(combinedEn.trim() || combinedVi.trim());
-  if (!hasAnyValidMeaning) {
+  // Strict English-only verification: if the user did not supply an English definition,
+  // the term MUST exist in an English dictionary (Free Dictionary API or English Wiktionary)
+  if (!combinedEn.trim()) {
     return {
       ...entry,
       cambridgeUrl,
       isComplete: false,
       invalid: true,
-      invalidReasonVi: 'Không nhận diện được từ tiếng Anh hợp lệ (có thể sai chính tả hoặc không phải tiếng Anh).',
-      invalidReasonEn: 'Unrecognized English term (possibly misspelled or not English).',
+      invalidReasonVi:
+        'Không tìm thấy trong từ điển tiếng Anh (có thể sai chính tả hoặc không phải tiếng Anh).',
+      invalidReasonEn:
+        'Not found in English dictionaries (possibly misspelled or not an English term).',
     };
   }
 
