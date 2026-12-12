@@ -21,6 +21,7 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
 import { AppLanguage } from '@/lib/types';
+import BrandLogo from './BrandLogo';
 
 interface AuthGateProps {
   lang: AppLanguage;
@@ -157,9 +158,7 @@ export default function AuthGate({
       {/* Subtle, toned-down top bar so hero headline stands out first */}
       <header className="w-full max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-900 flex items-center justify-center font-extrabold text-sm tracking-tight">
-            A
-          </div>
+          <BrandLogo size="sm" />
           <div>
             <div className="text-sm font-bold tracking-tight text-stone-800 dark:text-stone-200 leading-tight">
               Anki NLM
@@ -197,7 +196,7 @@ export default function AuthGate({
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-700 dark:text-teal-400">
               {isEn ? 'Smart Vocabulary & Idioms' : 'Học Từ Vựng, Idiom & Phrase Thông Minh'}
             </p>
-            <h1 className="text-4xl sm:text-5xl font-black tracking-tight leading-[1.08] text-stone-950 dark:text-white">
+            <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight leading-[1.08] text-stone-950 dark:text-white text-balance">
               {isEn ? 'Sign in to sync your learning' : 'Đăng nhập để lưu tiến trình học'}
             </h1>
             <p className="text-sm sm:text-base text-stone-600 dark:text-stone-400 max-w-md mx-auto leading-relaxed">

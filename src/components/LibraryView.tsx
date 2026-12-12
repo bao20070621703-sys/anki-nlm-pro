@@ -179,7 +179,7 @@ export default function LibraryView({
             <button
               type="button"
               onClick={onAutoClassifyAll}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/60 dark:text-teal-200 text-xs font-semibold transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{t.autoClassifyBtn}</span>
@@ -249,7 +249,7 @@ export default function LibraryView({
                 onClick={() => {
                   if (!isEditing) setActiveTopicView(topic.id);
                 }}
-                className="group cursor-pointer rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 overflow-hidden shadow-sm hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700 transition-all flex flex-col"
+                className="group cursor-pointer rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 overflow-hidden shadow-sm hover:shadow-md hover:border-teal-400 dark:hover:border-teal-700 transition-all flex flex-col"
               >
                 {/* Topic Cover Illustration */}
                 <div className="relative h-36 w-full overflow-hidden bg-stone-100 dark:bg-stone-900">
@@ -328,35 +328,35 @@ export default function LibraryView({
                         </button>
                       </div>
                     ) : (
-                      <h3 className="text-base font-bold text-stone-900 dark:text-stone-50 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                      <h3 className="text-base font-bold text-stone-900 dark:text-stone-50 group-hover:text-teal-700 dark:group-hover:text-teal-300 transition-colors">
                         {topicTitle}
                       </h3>
                     )}
-                    <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 line-clamp-2">
+                    <p className="text-xs text-stone-600 dark:text-stone-300 mt-1 line-clamp-2 text-pretty">
                       {topicDesc}
                     </p>
                   </div>
 
                   {/* Entry Type mini breakdown + Quick Study CTA */}
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800/80">
-                    <div className="flex items-center gap-1 flex-wrap text-[10px]">
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs">
                       {typeCounts.word > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 font-semibold">
                           {typeCounts.word} {t.entryTypes.word}
                         </span>
                       )}
                       {typeCounts.phrasal_verb > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 font-semibold">
                           {typeCounts.phrasal_verb} PV
                         </span>
                       )}
                       {typeCounts.idiom > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-fuchsia-100 dark:bg-fuchsia-950/60 text-fuchsia-700 dark:text-fuchsia-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded-md bg-fuchsia-100 dark:bg-fuchsia-950/60 text-fuchsia-800 dark:text-fuchsia-200 font-semibold">
                           {typeCounts.idiom} Idiom
                         </span>
                       )}
                       {typeCounts.phrase > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded-md bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 font-semibold">
                           {typeCounts.phrase} Phrase
                         </span>
                       )}
@@ -369,7 +369,7 @@ export default function LibraryView({
                           e.stopPropagation();
                           onStudyTopic(topic.id);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 transition-colors"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-semibold shrink-0 transition-colors"
                       >
                         <Play className="w-3 h-3" />
                         <span>{t.studyThisTopic}</span>
@@ -381,28 +381,26 @@ export default function LibraryView({
             );
           })}
 
-          {/* Add Custom Topic Card */}
+          {/* Add Custom Topic Card (clean inline heading, no stacked icon tile) */}
           <form
             onSubmit={handleCreateTopicSubmit}
-            className="rounded-3xl border-2 border-dashed border-stone-300 dark:border-stone-700 bg-stone-50/60 dark:bg-stone-900/30 p-6 flex flex-col items-center justify-center text-center gap-3 min-h-[240px]"
+            className="rounded-3xl border-2 border-dashed border-stone-300 dark:border-stone-700 bg-stone-50/60 dark:bg-stone-900/30 p-6 flex flex-col items-center justify-center text-center gap-3.5 min-h-[240px]"
           >
-            <div className="w-11 h-11 rounded-2xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-              <FolderPlus className="w-5 h-5" />
-            </div>
-            <div className="text-sm font-bold text-stone-800 dark:text-stone-100">
-              {t.createTopicBtn}
-            </div>
+            <h3 className="inline-flex items-center gap-2 text-base font-bold text-stone-800 dark:text-stone-100">
+              <FolderPlus className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+              <span>{t.createTopicBtn}</span>
+            </h3>
             <input
               type="text"
               value={newTopicName}
               onChange={(e) => setNewTopicName(e.target.value)}
               placeholder={t.newTopicPlaceholder}
-              className="w-full max-w-[220px] px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-center focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full max-w-[230px] px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-center focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
             <button
               type="submit"
               disabled={!newTopicName.trim()}
-              className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-xs font-semibold disabled:opacity-40"
+              className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-teal-700 dark:hover:bg-teal-600 text-xs font-semibold disabled:opacity-40"
             >
               + {t.createTopicBtn}
             </button>
@@ -451,7 +449,7 @@ export default function LibraryView({
           <button
             type="button"
             onClick={() => onStudyTopic(activeTopicObj ? activeTopicObj.id : 'ALL')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs sm:text-sm font-semibold shadow-sm"
           >
             <Play className="w-3.5 h-3.5" />
             <span>{t.studyThisTopic}</span>
@@ -541,63 +539,63 @@ export default function LibraryView({
             return (
               <div
                 key={card.id}
-                className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-4 sm:p-5 shadow-sm hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors"
+                className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-4 sm:p-5 shadow-sm hover:border-teal-400 dark:hover:border-teal-700 transition-colors"
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-lg font-bold text-stone-900 dark:text-stone-50">
+                      <h3 className="font-display text-lg font-bold text-stone-900 dark:text-stone-50">
                         {card.word}
-                      </h4>
+                      </h3>
                       {card.ipa && (
-                        <span className="font-mono text-xs text-stone-500 dark:text-stone-400">
+                        <span className="font-mono text-xs text-stone-600 dark:text-stone-300">
                           {card.ipa}
                         </span>
                       )}
                       <button
                         type="button"
                         onClick={() => playWordAudio(card.word, card.audioUrl)}
-                        className="p-1 rounded-full hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500"
+                        className="p-1 rounded-full hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-300"
                         title={t.listenAudio}
                       >
                         <Volume2 className="w-3.5 h-3.5" />
                       </button>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${getEntryTypeBadgeClasses(
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getEntryTypeBadgeClasses(
                           card.entryType
                         )}`}
                       >
                         {t.entryTypes[card.entryType]}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getCefrBadgeClasses(
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${getCefrBadgeClasses(
                           card.cefr
                         )}`}
                       >
                         {card.cefr}
                       </span>
                       {activeTopicView === 'ALL' && topicOfCard && (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-200">
                           {getTopicName(topicOfCard, lang)}
                         </span>
                       )}
-                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${reviewBadge.cls}`}>
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${reviewBadge.cls}`}>
                         {reviewBadge.text}
                       </span>
                     </div>
 
                     {card.vietnameseMeaning && (
-                      <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
+                      <p className="text-sm font-semibold text-teal-800 dark:text-teal-300 text-pretty">
                         {card.vietnameseMeaning}
                       </p>
                     )}
                     {card.englishMeaning && (
-                      <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
+                      <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-200 text-pretty">
                         {card.englishMeaning}
                       </p>
                     )}
                     {card.example && (
-                      <p className="text-xs text-stone-500 dark:text-stone-400 italic">
+                      <p className="text-xs text-stone-600 dark:text-stone-300 italic text-pretty">
                         “{card.example}”
                       </p>
                     )}

@@ -36,6 +36,7 @@ import {
 } from '@/lib/storage';
 import { AppLanguage, DailyStudyLog, Deck, Flashcard, RatingLevel, Topic } from '@/lib/types';
 import AuthGate from '@/components/AuthGate';
+import BrandLogo from '@/components/BrandLogo';
 import StudyView from '@/components/StudyView';
 import LibraryView from '@/components/LibraryView';
 import ImportModal from '@/components/ImportModal';
@@ -470,14 +471,12 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2 sm:gap-3">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-900 flex items-center justify-center shadow-sm font-extrabold text-sm">
-              A
-            </div>
+            <BrandLogo size="sm" />
             <div className="hidden sm:block">
               <div className="text-sm font-extrabold tracking-tight text-stone-900 dark:text-stone-50 leading-none">
                 Anki NLM
               </div>
-              <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+              <div className="text-xs text-stone-600 dark:text-stone-300 mt-0.5">
                 {t.brandSub}
               </div>
             </div>
@@ -497,7 +496,7 @@ export default function HomePage() {
               <BookOpenCheck className="w-4 h-4" />
               <span>{t.tabStudy}</span>
               {!isGuest && todayUniqueCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-200 text-xs font-bold">
                   {todayUniqueCount}
                 </span>
               )}
@@ -523,7 +522,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setIsImportOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">{t.btnImport}</span>
@@ -535,7 +534,7 @@ export default function HomePage() {
               title={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
               className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-bold"
             >
-              <Languages className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <Languages className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
               <span>{lang === 'vi' ? 'VI' : 'EN'}</span>
             </button>
 

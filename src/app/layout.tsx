@@ -1,11 +1,17 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { Be_Vietnam_Pro, Newsreader, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const plusJakarta = Plus_Jakarta_Sans({
+const beVietnamPro = Be_Vietnam_Pro({
   variable: '--font-sans',
   subsets: ['latin', 'vietnamese'],
   weight: ['400', '500', '600', '700', '800'],
+});
+
+const newsreader = Newsreader({
+  variable: '--font-display',
+  subsets: ['latin', 'vietnamese'],
+  weight: ['500', '600', '700'],
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -29,7 +35,7 @@ export default function RootLayout({
     <html
       lang="vi"
       suppressHydrationWarning
-      className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${beVietnamPro.variable} ${newsreader.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[#f8f7f4] text-stone-900 dark:bg-[#0f1115] dark:text-stone-100 transition-colors duration-200">
         {children}

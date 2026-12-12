@@ -77,20 +77,20 @@ export default function DailyProgressBoard({ dailyLogs, lang }: DailyProgressBoa
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold text-stone-900 dark:text-stone-50 flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <BarChart3 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
             <span>{t.dailyBoardTitle}</span>
           </h3>
-          <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">{t.dailyBoardSub}</p>
+          <p className="text-xs text-stone-600 dark:text-stone-300 mt-0.5">{t.dailyBoardSub}</p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900/50 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200/70 dark:border-teal-800/60 text-xs font-bold text-teal-800 dark:text-teal-200">
             <CalendarDays className="w-3.5 h-3.5" />
             <span>
               {t.todayLabel}: {stats.todayCount} {t.wordsUnit}
             </span>
           </div>
-          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/50 text-xs font-bold text-amber-700 dark:text-amber-300">
+          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/60 text-xs font-bold text-amber-800 dark:text-amber-200">
             <Flame className="w-3.5 h-3.5" />
             <span>
               {stats.streak} {t.daysUnit}
@@ -106,10 +106,10 @@ export default function DailyProgressBoard({ dailyLogs, lang }: DailyProgressBoa
           return (
             <div key={day.dateKey} className="flex flex-col items-center gap-1.5">
               <span
-                className={`text-[11px] font-bold ${
+                className={`text-xs font-bold ${
                   day.count > 0
-                    ? 'text-indigo-700 dark:text-indigo-300'
-                    : 'text-stone-400 dark:text-stone-600'
+                    ? 'text-teal-800 dark:text-teal-300'
+                    : 'text-stone-500 dark:text-stone-400'
                 }`}
               >
                 {day.count}
@@ -128,10 +128,10 @@ export default function DailyProgressBoard({ dailyLogs, lang }: DailyProgressBoa
                 />
               </div>
               <span
-                className={`text-[11px] font-semibold truncate max-w-full ${
+                className={`text-xs font-semibold truncate max-w-full ${
                   day.isToday
-                    ? 'text-indigo-600 dark:text-indigo-400'
-                    : 'text-stone-500 dark:text-stone-400'
+                    ? 'text-teal-700 dark:text-teal-300'
+                    : 'text-stone-600 dark:text-stone-300'
                 }`}
               >
                 {day.label}
@@ -141,9 +141,9 @@ export default function DailyProgressBoard({ dailyLogs, lang }: DailyProgressBoa
         })}
       </div>
 
-      <div className="text-[11px] text-stone-400 dark:text-stone-500 flex items-center justify-between pt-1 border-t border-stone-100 dark:border-stone-800/80">
+      <div className="text-xs text-stone-600 dark:text-stone-300 flex items-center justify-between pt-1.5 border-t border-stone-100 dark:border-stone-800/80">
         <span>
-          {t.last7DaysTotal}: <strong className="text-stone-700 dark:text-stone-300">{stats.total7DaysCount}</strong> {t.uniqueWordsStudied}
+          {t.last7DaysTotal}: <strong className="text-stone-900 dark:text-stone-100">{stats.total7DaysCount}</strong> {t.uniqueWordsStudied}
         </span>
         <span>{stats.days[0]?.dateKey.slice(5)} → {stats.days[6]?.dateKey.slice(5)}</span>
       </div>

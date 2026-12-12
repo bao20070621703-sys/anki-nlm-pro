@@ -332,7 +332,7 @@ export default function StudyView({
             <select
               value={selectedTopicId}
               onChange={(e) => onSelectTopic(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-600"
             >
               <option value="ALL">
                 {t.allTopics} ({cards.length})
@@ -355,7 +355,7 @@ export default function StudyView({
             <select
               value={entryTypeFilter}
               onChange={(e) => setEntryTypeFilter(e.target.value as 'ALL' | EntryType)}
-              className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-600"
             >
               <option value="ALL">{t.allTypes}</option>
               <option value="word">{t.entryTypes.word}</option>
@@ -368,8 +368,8 @@ export default function StudyView({
 
         {/* Turn Scale Picker: Full Set -> +10 / +20 / +30 / +40 / +50 */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-stone-100 dark:border-stone-800/80">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-500 dark:text-stone-400">
-            <Repeat className="w-3.5 h-3.5 text-indigo-500" />
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300">
+            <Repeat className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
             <span>{t.turnScaleLabel}</span>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -383,8 +383,8 @@ export default function StudyView({
                   onClick={() => setTurnBonus(bonus)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all border ${
                     isActive
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-stone-50 dark:bg-stone-900 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700 hover:border-indigo-400'
+                      ? 'bg-teal-700 text-white border-teal-700 shadow-sm'
+                      : 'bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-stone-200 dark:border-stone-700 hover:border-teal-500'
                   }`}
                 >
                   {bonus === 0 ? `${t.fullSet} (${totalPreview})` : `+${bonus} (${totalPreview})`}
@@ -398,10 +398,10 @@ export default function StudyView({
       {/* Turn Progress Bar */}
       {scopeCards.length > 0 && !sessionComplete && (
         <div className="space-y-1.5 max-w-2xl mx-auto">
-          <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
+          <div className="flex items-center justify-between text-xs font-medium text-stone-600 dark:text-stone-300">
             <span>
               {t.turnProgress}{' '}
-              <strong className="text-stone-800 dark:text-stone-200">
+              <strong className="text-stone-900 dark:text-stone-100">
                 {Math.min(completedTurns + 1, effectiveTarget)} / {effectiveTarget}
               </strong>{' '}
               ({Object.keys(sessionHistory).length} {t.uniqueWordsStudied})
@@ -410,7 +410,7 @@ export default function StudyView({
           </div>
           <div className="h-2 w-full rounded-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden">
             <div
-              className="h-full rounded-full bg-indigo-600 dark:bg-indigo-500 transition-all duration-300"
+              className="h-full rounded-full bg-teal-600 dark:bg-teal-500 transition-all duration-300"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
@@ -425,7 +425,7 @@ export default function StudyView({
           <button
             type="button"
             onClick={onOpenImport}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-sm"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-sm font-semibold shadow-sm"
           >
             <Plus className="w-4 h-4" />
             <span>{t.addBulkBtn}</span>
@@ -645,8 +645,8 @@ export default function StudyView({
               />
             </div>
 
-            <div className="flex items-center justify-center gap-4 text-[11px] text-stone-400 dark:text-stone-500 pt-1">
-              <span className="inline-flex items-center gap-1">
+            <div className="flex items-center justify-center gap-4 text-xs text-stone-600 dark:text-stone-300 pt-1">
+              <span className="inline-flex items-center gap-1.5">
                 <Keyboard className="w-3.5 h-3.5" />
                 {t.shortcutsHint}
               </span>
@@ -674,7 +674,7 @@ export default function StudyView({
           <button
             type="button"
             onClick={onPromptSignIn}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0 shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold shrink-0 shadow-sm"
           >
             <LogIn className="w-3.5 h-3.5" />
             <span>{t.guestSignInCta}</span>
@@ -711,21 +711,21 @@ function RatingButton({
   const toneStyles = {
     rose: {
       base: 'border-rose-200/90 hover:border-rose-400 bg-white hover:bg-rose-50/70 dark:bg-[#181b22] dark:border-rose-900/50 dark:hover:border-rose-700 dark:hover:bg-rose-950/30',
-      ring: 'ring-2 ring-rose-500/80 border-rose-400 bg-rose-50/60 dark:bg-rose-950/35 dark:border-rose-600',
+      ring: 'ring-2 ring-rose-600/80 border-rose-500 bg-rose-50/60 dark:bg-rose-950/35 dark:border-rose-600',
       title: 'text-rose-700 dark:text-rose-300',
-      badge: 'bg-rose-600 text-white',
+      badge: 'bg-rose-700 text-white',
     },
     amber: {
       base: 'border-amber-200/90 hover:border-amber-400 bg-white hover:bg-amber-50/70 dark:bg-[#181b22] dark:border-amber-900/50 dark:hover:border-amber-700 dark:hover:bg-amber-950/30',
       ring: 'ring-2 ring-amber-500/80 border-amber-400 bg-amber-50/60 dark:bg-amber-950/35 dark:border-amber-600',
-      title: 'text-amber-700 dark:text-amber-300',
-      badge: 'bg-amber-600 text-white',
+      title: 'text-amber-800 dark:text-amber-300',
+      badge: 'bg-amber-300 text-stone-950 dark:bg-amber-400 dark:text-stone-950',
     },
     emerald: {
       base: 'border-emerald-200/90 hover:border-emerald-400 bg-white hover:bg-emerald-50/70 dark:bg-[#181b22] dark:border-emerald-900/50 dark:hover:border-emerald-700 dark:hover:bg-emerald-950/30',
-      ring: 'ring-2 ring-emerald-500/80 border-emerald-400 bg-emerald-50/60 dark:bg-emerald-950/35 dark:border-emerald-600',
-      title: 'text-emerald-700 dark:text-emerald-300',
-      badge: 'bg-emerald-600 text-white',
+      ring: 'ring-2 ring-emerald-600/80 border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/35 dark:border-emerald-600',
+      title: 'text-emerald-800 dark:text-emerald-300',
+      badge: 'bg-emerald-700 text-white',
     },
   }[tone];
 
@@ -739,20 +739,20 @@ function RatingButton({
     >
       {isSuggested && (
         <span
-          className={`absolute -top-2.5 right-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-sm ${toneStyles.badge}`}
+          className={`absolute -top-3 right-3 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold shadow-sm ${toneStyles.badge}`}
         >
-          <Sparkles className="w-2.5 h-2.5" />
+          <Sparkles className="w-3 h-3" />
           {suggestedPrefix} ({cefr})
         </span>
       )}
 
       <div className="flex items-center justify-between w-full gap-2">
         <span className={`text-sm sm:text-base font-bold ${toneStyles.title}`}>{label}</span>
-        <span className="px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400">
+        <span className="px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
           {shortcut}
         </span>
       </div>
-      <span className="mt-1 text-xs text-stone-500 dark:text-stone-400">{sublabel}</span>
+      <span className="mt-1 text-xs text-stone-600 dark:text-stone-300">{sublabel}</span>
     </button>
   );
 }

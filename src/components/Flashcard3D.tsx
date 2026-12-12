@@ -29,7 +29,7 @@ function HighlightedExample({
   emptyLabel: string;
 }) {
   if (!sentence) {
-    return <span className="italic text-stone-400 dark:text-stone-500">{emptyLabel}</span>;
+    return <span className="italic text-stone-500 dark:text-stone-400">{emptyLabel}</span>;
   }
 
   const cleanWord = word.trim();
@@ -44,7 +44,7 @@ function HighlightedExample({
         part.toLowerCase().startsWith(cleanWord.toLowerCase()) ? (
           <strong
             key={idx}
-            className="font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/70 px-1 py-0.5 rounded"
+            className="font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/70 px-1 py-0.5 rounded"
           >
             {part}
           </strong>
@@ -123,12 +123,17 @@ export default function Flashcard3D({
       }}
     >
       <div
-        className={`relative w-full min-h-[390px] sm:min-h-[430px] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] transform-style-3d ${
+        className={`relative w-full min-h-[400px] sm:min-h-[440px] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] transform-style-3d ${
           isFlipped ? 'rotate-y-180' : ''
         }`}
       >
         {/* FRONT FACE */}
-        <div className="backface-hidden absolute inset-0 rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/90 dark:border-stone-800 shadow-[0_12px_40px_-12px_rgba(28,25,23,0.12)] dark:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.6)] p-6 sm:p-8 flex flex-col justify-between">
+        <div
+          aria-hidden={isFlipped}
+          className={`backface-hidden absolute inset-0 rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/90 dark:border-stone-800 shadow-[0_12px_40px_-12px_rgba(28,25,23,0.12)] dark:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.6)] p-6 sm:p-8 flex flex-col justify-between transition-[visibility] duration-300 ${
+            isFlipped ? 'invisible pointer-events-none' : 'visible'
+          }`}
+        >
           {/* Top metadata */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -143,13 +148,13 @@ export default function Flashcard3D({
                 {t.entryTypes[card.entryType]}
               </span>
               {card.partOfSpeech && card.entryType === 'word' && (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-stone-100 text-stone-600 dark:bg-stone-800/80 dark:text-stone-300 border border-stone-200/70 dark:border-stone-700/70">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-200 border border-stone-200/80 dark:border-stone-700">
                   {card.partOfSpeech}
                 </span>
               )}
               {topicName && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50/70 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/50">
-                  <FolderOpen className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-200 border border-teal-200/70 dark:border-teal-800/60">
+                  <FolderOpen className="w-3.5 h-3.5" />
                   {topicName}
                 </span>
               )}
@@ -159,7 +164,7 @@ export default function Flashcard3D({
               type="button"
               onClick={handleEditClick}
               title={t.editCardTooltip}
-              className="p-2 rounded-full text-stone-400 hover:text-stone-700 hover:bg-stone-100 dark:hover:text-stone-200 dark:hover:bg-stone-800 transition-colors shrink-0"
+              className="p-2 rounded-full text-stone-500 hover:text-stone-800 hover:bg-stone-100 dark:text-stone-300 dark:hover:text-white dark:hover:bg-stone-800 transition-colors shrink-0"
             >
               <Pencil className="w-4 h-4" />
             </button>
@@ -167,12 +172,12 @@ export default function Flashcard3D({
 
           {/* Center word + IPA + audio */}
           <div className="flex flex-col items-center justify-center text-center my-auto py-6">
-            <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-stone-900 dark:text-stone-50 break-words max-w-full leading-tight">
+            <h2 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-stone-950 dark:text-stone-50 break-words max-w-full leading-tight">
               {card.word}
             </h2>
 
             {card.ipa && (
-              <p className="mt-3 font-mono text-base sm:text-lg text-stone-500 dark:text-stone-400">
+              <p className="mt-3 font-mono text-base sm:text-lg text-stone-600 dark:text-stone-300">
                 {card.ipa}
               </p>
             )}
@@ -180,37 +185,42 @@ export default function Flashcard3D({
             <button
               type="button"
               onClick={handleAudioClick}
-              className="mt-6 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-stone-100 hover:bg-indigo-50 text-stone-700 hover:text-indigo-700 dark:bg-stone-800 dark:hover:bg-indigo-950/70 dark:text-stone-200 dark:hover:text-indigo-300 border border-stone-200 dark:border-stone-700 transition-all text-sm font-medium active:scale-95"
+              className="mt-6 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-stone-100 hover:bg-teal-50 text-stone-800 hover:text-teal-800 dark:bg-stone-800 dark:hover:bg-teal-950/70 dark:text-stone-100 dark:hover:text-teal-200 border border-stone-200 dark:border-stone-700 transition-all text-sm font-medium active:scale-95"
             >
               <Volume2 className="w-4 h-4" />
               <span>{t.listenAudio}</span>
             </button>
           </div>
 
-          {/* Footer hint */}
-          <div className="flex items-center justify-between text-xs text-stone-400 dark:text-stone-500 pt-3 border-t border-stone-100 dark:border-stone-800/80">
+          {/* Footer hint (WCAG AA contrast >= 4.5:1) */}
+          <div className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-300 pt-3 border-t border-stone-100 dark:border-stone-800/80">
             <span>
               {card.repetitions === 0
                 ? t.newCard
                 : `${t.reviewedTimes} ${card.repetitions} ${t.timesUnit}`}
             </span>
-            <span className="inline-flex items-center gap-1.5 font-medium text-stone-500 dark:text-stone-400">
+            <span className="inline-flex items-center gap-1.5 font-medium text-stone-700 dark:text-stone-200">
               <RotateCw className="w-3.5 h-3.5" />
               {t.flipHint}
             </span>
           </div>
         </div>
 
-        {/* BACK FACE */}
-        <div className="backface-hidden rotate-y-180 absolute inset-0 rounded-3xl bg-white dark:bg-[#181b22] border border-indigo-200/80 dark:border-indigo-900/50 shadow-[0_14px_44px_-12px_rgba(79,70,229,0.16)] dark:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] p-6 sm:p-8 flex flex-col justify-between overflow-y-auto">
+        {/* BACK FACE (No nested card box; crisp editorial hierarchy) */}
+        <div
+          aria-hidden={!isFlipped}
+          className={`backface-hidden rotate-y-180 absolute inset-0 rounded-3xl bg-white dark:bg-[#181b22] border border-teal-200/80 dark:border-teal-900/60 shadow-[0_14px_44px_-12px_rgba(15,118,110,0.14)] dark:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)] p-6 sm:p-8 flex flex-col justify-between overflow-y-auto transition-[visibility] duration-300 ${
+            !isFlipped ? 'invisible pointer-events-none' : 'visible'
+          }`}
+        >
           {/* Header */}
           <div className="flex items-start justify-between gap-3 pb-3 border-b border-stone-100 dark:border-stone-800">
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-50">
+              <h3 className="font-display text-2xl font-bold text-stone-950 dark:text-stone-50">
                 {card.word}
               </h3>
               {card.ipa && (
-                <span className="font-mono text-sm text-stone-500 dark:text-stone-400">
+                <span className="font-mono text-sm text-stone-600 dark:text-stone-300">
                   {card.ipa}
                 </span>
               )}
@@ -218,17 +228,17 @@ export default function Flashcard3D({
                 type="button"
                 onClick={handleAudioClick}
                 title={t.listenAudio}
-                className="p-1.5 rounded-full bg-stone-100 hover:bg-indigo-100 text-stone-600 hover:text-indigo-700 dark:bg-stone-800 dark:hover:bg-indigo-950 dark:text-stone-300 transition-colors"
+                className="p-1.5 rounded-full bg-stone-100 hover:bg-teal-100 text-stone-700 hover:text-teal-800 dark:bg-stone-800 dark:hover:bg-teal-950 dark:text-stone-200 transition-colors"
               >
                 <Volume2 className="w-3.5 h-3.5" />
               </button>
               <span
-                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${entryTypeClass}`}
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${entryTypeClass}`}
               >
                 {t.entryTypes[card.entryType]}
               </span>
               <span
-                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${cefrClass}`}
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${cefrClass}`}
               >
                 {card.cefr === 'UNKNOWN' ? 'CEFR ?' : card.cefr}
               </span>
@@ -238,41 +248,43 @@ export default function Flashcard3D({
               type="button"
               onClick={handleEditClick}
               title={t.editCardTooltip}
-              className="p-2 rounded-full text-stone-400 hover:text-stone-700 hover:bg-stone-100 dark:hover:text-stone-200 dark:hover:bg-stone-800 transition-colors shrink-0"
+              className="p-2 rounded-full text-stone-500 hover:text-stone-800 hover:bg-stone-100 dark:text-stone-300 dark:hover:text-white dark:hover:bg-stone-800 transition-colors shrink-0"
             >
               <Pencil className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Meanings & Example */}
+          {/* Meanings & Example — clean editorial dividers, no nested card */}
           <div className="my-auto py-4 space-y-4">
-            <div className="rounded-2xl bg-indigo-50/75 dark:bg-indigo-950/35 border border-indigo-100 dark:border-indigo-900/50 px-4 py-3">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mb-1">
+            <div className="border-l-4 border-teal-600 dark:border-teal-400 pl-4 py-0.5">
+              <div className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 mb-1">
                 {t.viMeaning}
               </div>
-              <p className="text-base sm:text-lg font-semibold text-stone-900 dark:text-stone-100 leading-snug">
+              <p className="text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 leading-snug text-pretty">
                 {card.vietnameseMeaning || (
-                  <span className="italic text-stone-400 font-normal">{t.noViMeaning}</span>
+                  <span className="italic text-stone-500 dark:text-stone-400 font-normal">
+                    {t.noViMeaning}
+                  </span>
                 )}
               </p>
             </div>
 
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500 mb-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300 mb-1">
                 {t.enMeaning} {card.partOfSpeech ? `(${card.partOfSpeech})` : ''}
               </div>
-              <p className="text-sm sm:text-[15px] text-stone-700 dark:text-stone-200 leading-relaxed">
+              <p className="text-sm sm:text-[15px] text-stone-700 dark:text-stone-200 leading-relaxed text-pretty">
                 {card.englishMeaning || (
-                  <span className="italic text-stone-400">{t.noEnMeaning}</span>
+                  <span className="italic text-stone-500 dark:text-stone-400">{t.noEnMeaning}</span>
                 )}
               </p>
             </div>
 
-            <div className="pl-3.5 border-l-2 border-stone-300 dark:border-stone-700">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500 mb-1">
+            <div className="pl-3.5 border-l-2 border-stone-300 dark:border-stone-600">
+              <div className="text-xs font-bold uppercase tracking-wider text-stone-600 dark:text-stone-300 mb-1">
                 {t.exampleLabel}
               </div>
-              <p className="text-sm sm:text-[15px] text-stone-600 dark:text-stone-300 leading-relaxed">
+              <p className="text-sm sm:text-[15px] text-stone-700 dark:text-stone-200 leading-relaxed text-pretty">
                 <HighlightedExample
                   sentence={card.example}
                   word={card.word}
@@ -296,8 +308,8 @@ export default function Flashcard3D({
               <ExternalLink className="w-3.5 h-3.5 opacity-80" />
             </a>
 
-            <span className="text-xs text-stone-400 dark:text-stone-500 hidden sm:inline-flex items-center gap-1">
-              <RotateCw className="w-3 h-3" />
+            <span className="text-xs text-stone-600 dark:text-stone-300 hidden sm:inline-flex items-center gap-1">
+              <RotateCw className="w-3.5 h-3.5" />
               {t.flipBackHint}
             </span>
           </div>
