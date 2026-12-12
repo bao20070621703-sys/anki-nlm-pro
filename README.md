@@ -1,5 +1,7 @@
 # Anki NLM — Flashcard Học Từ Vựng Kiểu NotebookLM + SRS
 
+> 🌐 **Truy cập trực tiếp (Web App Online):** https://anki-nlm-pro.vercel.app
+
 Ứng dụng web học từ vựng tiếng Anh kết hợp:
 - **Giao diện lật thẻ 3D mượt mà kiểu NotebookLM**: Mặt trước tối giản (từ vựng, loại từ, IPA, phát âm), ấn lật xem nghĩa tiếng Anh, ví dụ nổi bật từ khoá, nghĩa tiếng Việt và link **Cambridge Dictionary**.
 - **Ôn tập giãn cách 3 mức thông minh**: *Chưa thuộc* (lặp lại ngay), *Tạm nhớ*, *Đã thuộc* — tự động gợi ý mức dựa theo cấp độ **CEFR** (`A1–B1` → Đã thuộc, `B2–C1` → Tạm nhớ, `C2+` → Chưa thuộc).
