@@ -211,7 +211,7 @@ export default function CardEditModal({
               <input
                 type="text"
                 value={form.ipa}
-                placeholder="/juːˈbɪk.wɪ.təs/"
+                placeholder="/.../"
                 onChange={(e) => setForm({ ...form, ipa: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 font-mono text-sm"
               />

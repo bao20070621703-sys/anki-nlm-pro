@@ -750,3 +750,52 @@ export function parseVocabularyDetailed(text: string): ParseResult {
 export function parseRawVocabularyText(text: string): ParsedEntry[] {
   return parseVocabularyDetailed(text).entries;
 }
+
+/**
+ * Cleans up an existing card whose `vietnameseMeaning` accidentally absorbed
+ * inline `Link Cambridge:` / `Meaning:` / `Simple meaning:` / `Basic example:` labels
+ * from an earlier import.
+ */
+export function repairInlineLabelsInCard<
+  T extends {
+    word: string;
+    vietnameseMeaning: string;
+    englishMeaning: string;
+    example: string;
+    cambridgeUrl: string;
+  }
+>(card: T): { changed: boolean; updated: T } {
+  const vi = card.vietnameseMeaning || '';
+  if (!/(?:Link Cambridge|Cambridge Dictionary|Simple meaning|English meaning|Meaning|Basic example|Example|Ví dụ)\s*[:：]/i.test(vi)) {
+    return { changed: false, updated: card };
+  }
+
+  const synthetic = `${card.word}: ${vi}`;
+  const parsed = parseVocabularyDetailed(synthetic).entries[0];
+  if (!parsed) return { changed: false, updated: card };
+
+  const nextVi = parsed.vietnameseMeaning || card.vietnameseMeaning;
+  const nextEn = parsed.englishMeaning || card.englishMeaning;
+  const nextEx = parsed.example || card.example;
+  const nextUrl = parsed.cambridgeUrl || card.cambridgeUrl;
+
+  if (
+    nextVi === card.vietnameseMeaning &&
+    nextEn === card.englishMeaning &&
+    nextEx === card.example &&
+    nextUrl === card.cambridgeUrl
+  ) {
+    return { changed: false, updated: card };
+  }
+
+  return {
+    changed: true,
+    updated: {
+      ...card,
+      vietnameseMeaning: nextVi,
+      englishMeaning: nextEn,
+      example: nextEx,
+      cambridgeUrl: nextUrl,
+    },
+  };
+}

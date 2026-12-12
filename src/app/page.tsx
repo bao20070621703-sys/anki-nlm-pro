@@ -19,6 +19,7 @@ import { getRedirectResult, onAuthStateChanged, signOut, User } from 'firebase/a
 import { auth, isFirebaseConfigured } from '@/lib/firebase';
 import { calculateNextReview } from '@/lib/srs';
 import { classifyTopic, detectEntryType } from '@/lib/classifier';
+import { repairInlineLabelsInCard } from '@/lib/parser';
 import { DEFAULT_TOPIC_ID } from '@/lib/topics';
 import { getTodayDateKey, UI_TEXT } from '@/lib/i18n';
 import {
@@ -274,18 +275,21 @@ export default function HomePage() {
     const now = Date.now();
     const changedCards: Flashcard[] = [];
     const nextCards = cards.map((card) => {
+      const repaired = repairInlineLabelsInCard(card);
+      const baseCard = repaired.updated;
       const entryType =
-        card.entryType || detectEntryType(card.word, card.partOfSpeech, card.englishMeaning);
+        baseCard.entryType ||
+        detectEntryType(baseCard.word, baseCard.partOfSpeech, baseCard.englishMeaning);
       const topicId = classifyTopic({
-        word: card.word,
-        englishMeaning: card.englishMeaning,
-        vietnameseMeaning: card.vietnameseMeaning,
-        example: card.example,
-        partOfSpeech: card.partOfSpeech,
+        word: baseCard.word,
+        englishMeaning: baseCard.englishMeaning,
+        vietnameseMeaning: baseCard.vietnameseMeaning,
+        example: baseCard.example,
+        partOfSpeech: baseCard.partOfSpeech,
         entryType,
       });
-      if (card.topicId !== topicId || card.entryType !== entryType) {
-        const updated = { ...card, topicId, entryType, updatedAt: now };
+      if (repaired.changed || baseCard.topicId !== topicId || baseCard.entryType !== entryType) {
+        const updated = { ...baseCard, topicId, entryType, updatedAt: now };
         changedCards.push(updated);
         return updated;
       }
