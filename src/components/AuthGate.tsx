@@ -6,9 +6,7 @@ import {
   Lock,
   LogIn,
   UserPlus,
-  Sparkles,
   AlertTriangle,
-  Cloud,
   Languages,
   Moon,
   Sun,
@@ -19,6 +17,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
 import { AppLanguage } from '@/lib/types';
@@ -47,7 +46,7 @@ export default function AuthGate({
 
   const isEn = lang === 'en';
 
-  const formatFirebaseError = (code?: string): string => {
+  const formatFirebaseError = (code?: string, rawMessage?: string): string => {
     switch (code) {
       case 'auth/invalid-credential':
       case 'auth/wrong-password':
@@ -67,14 +66,25 @@ export default function AuthGate({
         return isEn ? 'Please enter a valid email address.' : 'Địa chỉ email không hợp lệ.';
       case 'auth/unauthorized-domain':
         return isEn
-          ? 'Domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.'
-          : 'Tên miền chưa được cấp phép trong Firebase Console → Authentication → Settings → Authorized domains.';
-      case 'auth/popup-closed-by-user':
-        return '';
-      default:
+          ? 'This domain is not authorized yet. Add "anki-nlm-pro.vercel.app" in Firebase Console → Authentication → Settings → Authorized domains.'
+          : 'Tên miền chưa được cấp phép. Hãy thêm "anki-nlm-pro.vercel.app" vào Firebase Console → Authentication → Settings → Authorized domains.';
+      case 'auth/operation-not-allowed':
         return isEn
-          ? 'Authentication failed. Please try again.'
-          : 'Đăng nhập thất bại. Vui lòng kiểm tra lại và thử lại.';
+          ? 'This sign-in provider is not enabled in Firebase Console.'
+          : 'Phương thức đăng nhập này chưa được bật trên Firebase Console.';
+      case 'auth/network-request-failed':
+        return isEn
+          ? 'Network error. Please check your connection and try again.'
+          : 'Lỗi kết nối mạng. Vui lòng kiểm tra Internet và thử lại.';
+      case 'auth/popup-closed-by-user':
+      case 'auth/cancelled-popup-request':
+        return '';
+      default: {
+        const detail = code || rawMessage || 'unknown';
+        return isEn
+          ? `Sign-in failed (${detail}). Please try again.`
+          : `Đăng nhập thất bại (${detail}). Vui lòng kiểm tra lại và thử lại.`;
+      }
     }
   };
 
@@ -93,8 +103,27 @@ export default function AuthGate({
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
-      const msg = formatFirebaseError(code);
-      if (msg) setErrorMsg(msg);
+      const message = (err as { message?: string })?.message;
+
+      // Fallback to redirect flow if popup is blocked or unsupported by browser/COOP
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/internal-error'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: unknown) {
+          const rCode = (redirectErr as { code?: string })?.code;
+          const rMsg = (redirectErr as { message?: string })?.message;
+          const formatted = formatFirebaseError(rCode, rMsg);
+          if (formatted) setErrorMsg(formatted);
+        }
+      } else {
+        const formatted = formatFirebaseError(code, message);
+        if (formatted) setErrorMsg(formatted);
+      }
     } finally {
       setLoadingGoogle(false);
     }
@@ -120,7 +149,8 @@ export default function AuthGate({
       }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
-      const msg = formatFirebaseError(code);
+      const message = (err as { message?: string })?.message;
+      const msg = formatFirebaseError(code, message);
       if (msg) setErrorMsg(msg);
     } finally {
       setLoadingEmail(false);
@@ -129,17 +159,17 @@ export default function AuthGate({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f8f7f4] dark:bg-[#0f1115]">
-      {/* Minimal top bar */}
+      {/* Subtle, toned-down top bar so hero headline stands out first */}
       <header className="w-full max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm font-extrabold text-sm">
+          <div className="w-9 h-9 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-900 flex items-center justify-center font-extrabold text-sm tracking-tight">
             A
           </div>
           <div>
-            <div className="text-sm font-extrabold tracking-tight text-stone-900 dark:text-stone-50 leading-none">
+            <div className="text-sm font-bold tracking-tight text-stone-800 dark:text-stone-200 leading-tight">
               Anki NLM
             </div>
-            <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+            <div className="text-xs text-stone-500 dark:text-stone-400">
               {isEn ? 'Cambridge & CEFR Flashcards' : 'Flashcard Cambridge & CEFR'}
             </div>
           </div>
@@ -149,51 +179,69 @@ export default function AuthGate({
           <button
             type="button"
             onClick={onToggleLang}
-            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-bold"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-transparent hover:bg-stone-200/50 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-300 text-xs font-semibold transition-colors"
           >
-            <Languages className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            <Languages className="w-3.5 h-3.5" />
             <span>{lang === 'vi' ? 'VI' : 'EN'}</span>
           </button>
           <button
             type="button"
             onClick={onToggleTheme}
-            className="p-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+            aria-label={isDark ? 'Light mode' : 'Dark mode'}
+            className="p-2 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-transparent hover:bg-stone-200/50 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-300 transition-colors"
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
       </header>
 
-      {/* Main Centered Auth Card */}
-      <main className="flex-1 flex items-center justify-center px-4 py-8">
-        <div className="w-full max-w-md space-y-5">
-          <div className="text-center space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900/50 text-xs font-bold text-indigo-700 dark:text-indigo-300">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Smart Vocabulary & Idioms' : 'Học Từ Vựng, Idiom & Phrase Thông Minh'}</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
+      {/* Main Centered Section — Hero heading is the unmistakable primary focal point */}
+      <main className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
+        <div className="w-full max-w-lg space-y-7">
+          <div className="text-center space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-700 dark:text-teal-400">
+              {isEn ? 'Smart Vocabulary & Idioms' : 'Học Từ Vựng, Idiom & Phrase Thông Minh'}
+            </p>
+            <h1 className="text-4xl sm:text-5xl font-black tracking-tight leading-[1.08] text-stone-950 dark:text-white">
               {isEn ? 'Sign in to sync your learning' : 'Đăng nhập để lưu tiến trình học'}
             </h1>
-            <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400">
+            <p className="text-sm sm:text-base text-stone-600 dark:text-stone-400 max-w-md mx-auto leading-relaxed">
               {isEn
                 ? 'Sync flashcards, smart topics, and daily progress across desktop and mobile.'
                 : 'Đồng bộ từ vựng, chủ đề phân loại và bảng tiến trình mỗi ngày trên mọi thiết bị.'}
             </p>
           </div>
 
-          <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/90 dark:border-stone-800 shadow-[0_12px_40px_-12px_rgba(28,25,23,0.12)] dark:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.6)] p-6 space-y-5">
+          {/* Auth Card */}
+          <div className="max-w-md mx-auto rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/90 dark:border-stone-800 shadow-[0_12px_36px_-14px_rgba(28,25,23,0.12)] dark:shadow-[0_16px_48px_-14px_rgba(0,0,0,0.6)] p-6 space-y-5">
             {/* Google Sign-In Primary CTA */}
             <button
               type="button"
               onClick={handleGoogleSignIn}
               disabled={loadingGoogle || !isFirebaseConfigured}
-              className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 rounded-2xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-white dark:hover:bg-stone-100 dark:text-stone-900 font-bold text-sm shadow-sm transition-all active:scale-[0.99] disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 rounded-2xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-stone-100 dark:hover:bg-white dark:text-stone-900 font-bold text-sm shadow-sm transition-all active:scale-[0.99] disabled:opacity-50"
             >
               {loadingGoogle ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Cloud className="w-4 h-4 text-indigo-400 dark:text-indigo-600" />
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.04c1.94 0 3.51.68 4.75 1.81l3.51-3.51C18.14 1.38 15.32 0 12 0 7.31 0 3.25 2.69 1.28 6.61l4.08 3.17C6.34 6.96 8.95 5.04 12 5.04z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.71 2.88c2.17-2 3.71-4.95 3.71-8.7z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.36 14.22A7.18 7.18 0 0 1 4.97 12c0-.77.14-1.52.39-2.22L1.28 6.61A11.97 11.97 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4.08-3.17z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.71-2.88c-1.08.72-2.45 1.16-4.22 1.16-3.05 0-5.66-1.92-6.64-4.63l-4.08 3.17C3.25 21.31 7.31 24 12 24z"
+                  />
+                </svg>
               )}
               <span>{isEn ? 'Continue with Google (Gmail)' : 'Đăng nhập nhanh bằng Google (Gmail)'}</span>
             </button>
@@ -201,7 +249,7 @@ export default function AuthGate({
             {/* Divider */}
             <div className="relative flex items-center justify-center">
               <div className="border-t border-stone-200 dark:border-stone-800 w-full" />
-              <span className="bg-white dark:bg-[#181b22] px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400 shrink-0">
+              <span className="bg-white dark:bg-[#181b22] px-3 text-xs font-medium text-stone-400 shrink-0">
                 {isEn ? 'or with Email' : 'hoặc bằng Email'}
               </span>
               <div className="border-t border-stone-200 dark:border-stone-800 w-full" />
@@ -249,7 +297,7 @@ export default function AuthGate({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Email (e.g. name@gmail.com)"
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
 
@@ -262,12 +310,12 @@ export default function AuthGate({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={isEn ? 'Password (min 6 chars)' : 'Mật khẩu (tối thiểu 6 ký tự)'}
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
               </div>
 
               {errorMsg && (
-                <p className="text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 rounded-xl px-3 py-2">
+                <p className="text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 rounded-xl px-3.5 py-2.5 leading-relaxed">
                   {errorMsg}
                 </p>
               )}
@@ -275,7 +323,7 @@ export default function AuthGate({
               <button
                 type="submit"
                 disabled={loadingEmail || !isFirebaseConfigured}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-sm transition-colors disabled:opacity-50"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-sm font-bold shadow-sm transition-colors disabled:opacity-50"
               >
                 {loadingEmail ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -297,12 +345,14 @@ export default function AuthGate({
             </form>
           </div>
 
-          {/* Guest Mode Option Card with Clear Warning */}
-          <div className="rounded-2xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/90 dark:border-amber-900/50 p-4 space-y-3">
+          {/* Toned-down Guest Option so it doesn't visually compete with the main headline */}
+          <div className="max-w-md mx-auto rounded-2xl bg-stone-100/80 dark:bg-stone-900/60 border border-stone-200/80 dark:border-stone-800 p-4 space-y-3">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="text-xs text-amber-900 dark:text-amber-200/90 leading-relaxed">
-                <strong>{isEn ? 'Guest Mode (Try without account):' : 'Chế độ Khách (Guest):'}</strong>{' '}
+              <div className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
+                <strong className="text-stone-800 dark:text-stone-200">
+                  {isEn ? 'Guest Mode (Try without account):' : 'Chế độ Khách (Guest):'}
+                </strong>{' '}
                 {isEn
                   ? 'You can add words, view topics, and review immediately, but nothing will be saved (all data is wiped on exit/refresh) and time-based progress tracking is disabled.'
                   : 'Bạn vẫn thêm từ, phân loại chủ đề và ôn tập trực tiếp được, nhưng mọi dữ liệu sẽ KHÔNG được lưu (thoát hoặc tải lại trang sẽ xoá sạch) và bảng tiến trình theo thời gian sẽ bị khoá.'}
@@ -312,10 +362,10 @@ export default function AuthGate({
             <button
               type="button"
               onClick={onContinueAsGuest}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-amber-100/70 dark:bg-stone-900 dark:hover:bg-stone-800 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs sm:text-sm font-bold transition-colors"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-stone-50 dark:bg-stone-800 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
             >
               <span>{isEn ? 'Continue as Guest (No Save)' : 'Tiếp tục với chế độ Khách (Không lưu)'}</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>

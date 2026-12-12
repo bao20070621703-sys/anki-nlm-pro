@@ -118,9 +118,9 @@ export default function DailyProgressBoard({ dailyLogs, lang }: DailyProgressBoa
                 <div
                   className={`w-full rounded-lg transition-all duration-300 ${
                     day.isToday
-                      ? 'bg-gradient-to-t from-indigo-600 to-violet-500'
+                      ? 'bg-teal-600 dark:bg-teal-500'
                       : day.count > 0
-                        ? 'bg-indigo-400/80 dark:bg-indigo-600/80'
+                        ? 'bg-teal-400/75 dark:bg-teal-700/80'
                         : 'bg-stone-200 dark:bg-stone-800'
                   }`}
                   style={{ height: `${heightPct}%` }}

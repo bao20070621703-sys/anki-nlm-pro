@@ -15,7 +15,7 @@ import {
   AlertTriangle,
   UserX,
 } from 'lucide-react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { auth, isFirebaseConfigured } from '@/lib/firebase';
 import { calculateNextReview } from '@/lib/srs';
 import { classifyTopic, detectEntryType } from '@/lib/classifier';
@@ -83,12 +83,15 @@ export default function HomePage() {
     setIsHydrated(true);
   }, []);
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state (including redirect sign-in fallback)
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setIsAuthResolved(true);
       return;
     }
+
+    // Complete any pending Google redirect sign-in silently
+    getRedirectResult(auth).catch(() => {});
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -445,14 +448,14 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2 sm:gap-3">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm font-extrabold text-sm">
+            <div className="w-9 h-9 rounded-xl bg-stone-900 dark:bg-stone-100 text-stone-50 dark:text-stone-900 flex items-center justify-center shadow-sm font-extrabold text-sm">
               A
             </div>
             <div className="hidden sm:block">
               <div className="text-sm font-extrabold tracking-tight text-stone-900 dark:text-stone-50 leading-none">
                 Anki NLM
               </div>
-              <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+              <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
                 {t.brandSub}
               </div>
             </div>
