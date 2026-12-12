@@ -13,16 +13,19 @@ const POS_REGEX = /^(n\.|v\.|adj\.|adv\.|prep\.|conj\.|pron\.|interj\.|noun|verb
 const NOTE_OR_TIP_LINE_REGEX =
   /^\s*[\(\[]?\s*(mẹo|lưu ý|ghi chú|chú ý|tip|note|usage|extra|bổ sung|giải thích|explanation)\s*[:：]/i;
 
-// Matches: "1. Fraught (Adjective): Đầy rẫy...", "**Entangled** (adj) - vướng vào...", "Resilient /rɪ.../ (C1) — kiên cường"
+// Matches:
+// - "1. Fraught (Adjective): Đầy rẫy..."
+// - "**Entangled** (adj) - vướng vào..."
+// - "7. Erode (Verb) bào mòn -> erosion(n) xói mòn" (optional separator after (POS))
 const WORD_POS_SEP_HEADER_REGEX =
-  /^([A-Za-z][A-Za-z\s'’/-]{0,65}?)\s*\(([^()]{1,45})\)\s*(?:[:：]|[-–—]|=>|->)\s*(.+)$/;
+  /^([A-Za-z][A-Za-z\s'’/-]{0,65}?)\s*\(([^()]{1,45})\)\s*(?:[:：]|[-–—]|=>|->)?\s+(.+)$/;
 
 // Matches: "1. Entangled: bị vướng vào..." or "Resilient - kiên cường" or "Break the ice — phá băng"
 const WORD_COLON_OR_DASH_HEADER_REGEX =
   /^([A-Za-z][A-Za-z\s'’/-]{0,65}?)\s*(?:[:：]|[-–—]|=>|->)\s+(.+)$/;
 
 const LABEL_PATTERN =
-  /^(word|từ|từ vựng|term|vocab|en|english|english meaning|simple meaning|nghĩa anh|nghĩa tiếng anh|definition|def|định nghĩa|vi|vietnamese|nghĩa việt|nghĩa tiếng việt|nghĩa|meaning|ex|example|example sentence|ví dụ|ví dụ câu|vd|sentence|cambridge dictionary|oxford dictionary|dictionary|link|link tham khảo|cambridge|url|ipa|phiên âm|pronunciation|pos|loại từ|từ loại|part of speech|cefr|level|cấp độ|trình độ)\s*[:：]\s*(.*)$/i;
+  /^(word|từ|từ vựng|term|vocab|en|english|english meaning|simple meaning|nghĩa anh|nghĩa tiếng anh|definition|def|định nghĩa|vi|vietnamese|nghĩa việt|nghĩa tiếng việt|nghĩa|meaning|ex|example|basic example|simple example|short example|usage example|example sentence|ví dụ|ví dụ câu|vd|sentence|e\.g\.|cambridge dictionary|oxford dictionary|dictionary|link|link tham khảo|cambridge|url|ipa|phiên âm|pronunciation|pos|loại từ|từ loại|part of speech|cefr|level|cấp độ|trình độ)\s*[:：]\s*(.*)$/i;
 
 export function buildCambridgeUrl(word: string): string {
   const slug = word
@@ -113,7 +116,7 @@ function isValidVocabWord(word: string): boolean {
   if (/^[\(\[]/.test(w)) return false;
   if (/[.:;!?]$/.test(w) && w.split(/\s+/).length >= 4) return false;
   if (
-    /^(cambridge dictionary|oxford dictionary|simple meaning|english meaning|definition|example|example sentence|tip|note|meaning|vocabulary|word list)$/i.test(
+    /^(cambridge dictionary|oxford dictionary|simple meaning|english meaning|definition|example|basic example|simple example|short example|usage example|example sentence|tip|note|meaning|vocabulary|word list)$/i.test(
       w
     )
   ) {
@@ -366,11 +369,16 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
       } else if (
         key === 'ex' ||
         key === 'example' ||
+        key === 'basic example' ||
+        key === 'simple example' ||
+        key === 'short example' ||
+        key === 'usage example' ||
         key === 'example sentence' ||
         key === 'ví dụ' ||
         key === 'ví dụ câu' ||
         key === 'vd' ||
-        key === 'sentence'
+        key === 'sentence' ||
+        key === 'e.g.'
       ) {
         current.example = rawValue.replace(/["”]+$/, '').trim();
       } else if (
@@ -530,6 +538,11 @@ function parseSingleLine(line: string): ParsedEntry | null {
 export function parseVocabularyDetailed(text: string): ParseResult {
   const normalized = text
     .replace(/\r\n/g, '\n')
+    // Split inline labels that accidentally landed on the same line (e.g. "...like you. Basic example: ...")
+    .replace(
+      /([^\n])\s+((?:Basic example|Simple example|Example sentence|Cambridge Dictionary|Simple meaning)\s*[:：])/gi,
+      '$1\n$2'
+    )
     .trim()
     .replace(/^["“]+/, '')
     .replace(/["”]+$/, '')
