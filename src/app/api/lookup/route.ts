@@ -277,7 +277,6 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
   const explicitCefr =
     entry.cefr && entry.cefr !== 'UNKNOWN' ? entry.cefr : lookupExplicitCefr(entry.word);
 
-  // For multi-word idioms/phrases/phrasal verbs, Wiktionary is the richest primary source
   const [freeDictData, wiktionaryFirst, viMeaning, freq] = await Promise.all([
     isMultiWord ? Promise.resolve<Partial<ParsedEntry>>({}) : fetchFreeDictionaryApi(entry.word),
     isMultiWord ? fetchWiktionaryFallback(entry.word) : Promise.resolve<Partial<ParsedEntry>>({}),
@@ -286,6 +285,7 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
   ]);
 
   let wiktionaryData = wiktionaryFirst;
+  let secondaryFreeDict = freeDictData;
   if (!isMultiWord) {
     const needsSecondary =
       !(entry.englishMeaning || freeDictData.englishMeaning) ||
@@ -293,15 +293,30 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     if (needsSecondary) {
       wiktionaryData = await fetchWiktionaryFallback(entry.word);
     }
+  } else if (!(entry.englishMeaning || wiktionaryFirst.englishMeaning)) {
+    secondaryFreeDict = await fetchFreeDictionaryApi(entry.word);
   }
 
   const combinedPos =
-    entry.partOfSpeech || freeDictData.partOfSpeech || wiktionaryData.partOfSpeech || '';
+    entry.partOfSpeech || secondaryFreeDict.partOfSpeech || wiktionaryData.partOfSpeech || '';
   const combinedEn =
-    entry.englishMeaning || freeDictData.englishMeaning || wiktionaryData.englishMeaning || '';
+    entry.englishMeaning || secondaryFreeDict.englishMeaning || wiktionaryData.englishMeaning || '';
   const combinedEx =
-    entry.example || freeDictData.example || wiktionaryData.example || '';
+    entry.example || secondaryFreeDict.example || wiktionaryData.example || '';
   const combinedVi = entry.vietnameseMeaning || viMeaning || '';
+
+  // Reject unrecognizable / misspelled words that have neither user-provided definitions nor any dictionary/translation match
+  const hasAnyValidMeaning = Boolean(combinedEn.trim() || combinedVi.trim());
+  if (!hasAnyValidMeaning) {
+    return {
+      ...entry,
+      cambridgeUrl,
+      isComplete: false,
+      invalid: true,
+      invalidReasonVi: 'Không nhận diện được từ tiếng Anh hợp lệ (có thể sai chính tả hoặc không phải tiếng Anh).',
+      invalidReasonEn: 'Unrecognized English term (possibly misspelled or not English).',
+    };
+  }
 
   const entryType = entry.entryType || detectEntryType(entry.word, combinedPos, combinedEn);
   const resolvedPos = combinedPos || entryTypeToDefaultPos(entryType);
@@ -327,8 +342,8 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     partOfSpeech: resolvedPos,
     entryType,
     topicId,
-    ipa: entry.ipa || freeDictData.ipa || '',
-    audioUrl: entry.audioUrl || freeDictData.audioUrl || '',
+    ipa: entry.ipa || secondaryFreeDict.ipa || '',
+    audioUrl: entry.audioUrl || secondaryFreeDict.audioUrl || '',
     cefr: resolvedCefr,
     englishMeaning: combinedEn,
     example: combinedEx,

@@ -69,6 +69,20 @@ export interface ParsedEntry {
   vietnameseMeaning?: string;
   cambridgeUrl?: string;
   isComplete: boolean;
+  invalid?: boolean;
+  invalidReasonVi?: string;
+  invalidReasonEn?: string;
+}
+
+export interface SkippedItem {
+  raw: string;
+  reasonVi: string;
+  reasonEn: string;
+}
+
+export interface ParseResult {
+  entries: ParsedEntry[];
+  skipped: SkippedItem[];
 }
 
 export interface LookupResponse {

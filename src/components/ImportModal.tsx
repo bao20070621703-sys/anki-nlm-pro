@@ -21,7 +21,7 @@ import {
   ParsedEntry,
   Topic,
 } from '@/lib/types';
-import { buildCambridgeUrl, parseRawVocabularyText } from '@/lib/parser';
+import { buildCambridgeUrl, parseVocabularyDetailed } from '@/lib/parser';
 import { classifyTopic, detectEntryType } from '@/lib/classifier';
 import { DEFAULT_TOPIC_ID, getTopicName } from '@/lib/topics';
 import { DEFAULT_DECK_ID } from '@/lib/sampleData';
@@ -92,7 +92,9 @@ export default function ImportModal({
     [existingWords]
   );
 
-  const parsedEntries = useMemo(() => parseRawVocabularyText(rawText), [rawText]);
+  const parseResult = useMemo(() => parseVocabularyDetailed(rawText), [rawText]);
+  const parsedEntries = parseResult.entries;
+  const skippedItems = parseResult.skipped;
 
   const newEntries = useMemo(
     () => parsedEntries.filter((e) => !existingWordSet.has(e.word.trim().toLowerCase())),
@@ -258,11 +260,27 @@ export default function ImportModal({
         enrichedAll.push(...(data.entries || chunk));
       }
 
-      const now = Date.now();
-      const newCards = enrichedAll.map((entry, idx) =>
-        buildFlashcard(entry, forcedTopicId, idx, now)
-      );
-      onImportCards(newCards, forcedTopicId || 'ALL');
+      const validEnriched = enrichedAll.filter((e) => !e.invalid);
+      const invalidEnriched = enrichedAll.filter((e) => e.invalid);
+
+      if (validEnriched.length > 0) {
+        const now = Date.now();
+        const newCards = validEnriched.map((entry, idx) =>
+          buildFlashcard(entry, forcedTopicId, idx, now)
+        );
+        onImportCards(newCards, forcedTopicId || 'ALL');
+      }
+
+      if (invalidEnriched.length > 0) {
+        const badWords = invalidEnriched.map((e) => e.word).join(', ');
+        setImportError(
+          lang === 'en'
+            ? `Imported ${validEnriched.length} valid word(s). Ignored ${invalidEnriched.length} unrecognized/misspelled word(s): ${badWords}`
+            : `Đã thêm ${validEnriched.length} từ hợp lệ. Bỏ qua ${invalidEnriched.length} từ không nhận diện được / sai chính tả: ${badWords}`
+        );
+        return;
+      }
+
       onClose();
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Import error.');
@@ -569,6 +587,29 @@ export default function ImportModal({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {/* Explicit Skipped / Invalid Lines Report */}
+              {skippedItems.length > 0 && (
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/25 overflow-hidden">
+                  <div className="px-4 py-2 text-xs font-bold text-amber-900 dark:text-amber-200 border-b border-amber-200/70 dark:border-amber-900/50">
+                    {lang === 'en'
+                      ? `Ignored ${skippedItems.length} unrecognized line(s)`
+                      : `Bỏ qua ${skippedItems.length} dòng không hợp lệ / không nhận diện được`}
+                  </div>
+                  <div className="max-h-32 overflow-y-auto divide-y divide-amber-200/50 dark:divide-amber-900/40">
+                    {skippedItems.map((sk, idx) => (
+                      <div key={idx} className="px-4 py-2 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <span className="font-mono text-stone-800 dark:text-stone-200 truncate">
+                          {sk.raw}
+                        </span>
+                        <span className="text-amber-800 dark:text-amber-300 font-medium shrink-0">
+                          {lang === 'en' ? sk.reasonEn : sk.reasonVi}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

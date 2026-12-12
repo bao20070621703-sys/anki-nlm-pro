@@ -1,5 +1,5 @@
 import { classifyTopic, detectEntryType } from './classifier';
-import { CefrLevel, ParsedEntry } from './types';
+import { CefrLevel, ParsedEntry, ParseResult, SkippedItem } from './types';
 
 const VIETNAMESE_CHAR_REGEX = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
 const URL_REGEX = /^https?:\/\/\S+$/i;
@@ -7,13 +7,22 @@ const INLINE_MARKDOWN_LINK_REGEX = /\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i;
 const INLINE_URL_REGEX = /(https?:\/\/[^\s)]+)/i;
 const CEFR_TOKEN_REGEX = /^(A1|A2|B1|B2|C1|C2\+?)$/i;
 const IPA_REGEX = /^\/.+\/$|^\[.+\]$/;
+const INLINE_IPA_REGEX = /(\/[^/\n]{2,45}\/)/;
 const POS_REGEX = /^(n\.|v\.|adj\.|adv\.|prep\.|conj\.|pron\.|interj\.|noun|verb|adjective|adverb|preposition|conjunction|idiom|phrase|phrasal verb|danh từ|động từ|tính từ|trạng từ|giới từ|liên từ|thành ngữ|cụm từ|cụm động từ)$/i;
 
 const NOTE_OR_TIP_LINE_REGEX =
   /^\s*[\(\[]?\s*(mẹo|lưu ý|ghi chú|chú ý|tip|note|usage|extra|bổ sung|giải thích|explanation)\s*[:：]/i;
 
-const WORD_POS_COLON_HEADER_REGEX =
-  /^["'“”\s]*(?:[-*•]\s*)?(?:\d+[.)\]]\s*)?([A-Za-z][A-Za-z\s'’/-]{0,60}?)\s*\(([^()]{1,40})\)\s*[:：]\s*(.+)$/;
+// Matches: "1. Fraught (Adjective): Đầy rẫy...", "**Entangled** (adj) - vướng vào...", "Resilient /rɪ.../ (C1) — kiên cường"
+const WORD_POS_SEP_HEADER_REGEX =
+  /^([A-Za-z][A-Za-z\s'’/-]{0,65}?)\s*\(([^()]{1,45})\)\s*(?:[:：]|[-–—]|=>|->)\s*(.+)$/;
+
+// Matches: "1. Entangled: bị vướng vào..." or "Resilient - kiên cường" or "Break the ice — phá băng"
+const WORD_COLON_OR_DASH_HEADER_REGEX =
+  /^([A-Za-z][A-Za-z\s'’/-]{0,65}?)\s*(?:[:：]|[-–—]|=>|->)\s+(.+)$/;
+
+const LABEL_PATTERN =
+  /^(word|từ|từ vựng|term|vocab|en|english|english meaning|simple meaning|nghĩa anh|nghĩa tiếng anh|definition|def|định nghĩa|vi|vietnamese|nghĩa việt|nghĩa tiếng việt|nghĩa|meaning|ex|example|example sentence|ví dụ|ví dụ câu|vd|sentence|cambridge dictionary|oxford dictionary|dictionary|link|link tham khảo|cambridge|url|ipa|phiên âm|pronunciation|pos|loại từ|từ loại|part of speech|cefr|level|cấp độ|trình độ)\s*[:：]\s*(.*)$/i;
 
 export function buildCambridgeUrl(word: string): string {
   const slug = word
@@ -35,6 +44,24 @@ export function isEntryComplete(entry: Partial<ParsedEntry>): boolean {
   );
 }
 
+function stripMarkdownDecorators(line: string): string {
+  return line
+    .trim()
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^>\s+/, '')
+    .replace(/^["'“”]+/, '')
+    .replace(/["'“”]+$/, '')
+    .replace(/^[\s\-*•●◦▪]+(?=\s|\*|\d|[A-Za-z])/, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
+
+function stripLeadingNumber(line: string): string {
+  return line.replace(/^\d+[.)\]]\s*/, '').trim();
+}
+
 function extractUrlFromText(text: string): { url?: string; cleaned: string } {
   const mdMatch = text.match(INLINE_MARKDOWN_LINK_REGEX);
   if (mdMatch) {
@@ -54,14 +81,11 @@ function extractUrlFromText(text: string): { url?: string; cleaned: string } {
 }
 
 function cleanWordToken(raw: string): string {
-  return raw
-    .replace(/^["'“”]+/, '')
-    .replace(/["'“”]+$/, '')
-    .replace(/^[\s\-*•●◦▪]+/, '')
-    .replace(/^\d+[.)\]]\s*/, '')
+  return stripLeadingNumber(stripMarkdownDecorators(raw))
+    .replace(INLINE_IPA_REGEX, '')
     .replace(/\((A1|A2|B1|B2|C1|C2\+?)\)/gi, '')
     .replace(/\[(A1|A2|B1|B2|C1|C2\+?)\]/gi, '')
-    .replace(/\*+/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -71,10 +95,15 @@ function extractInlineCefr(raw: string): CefrLevel | undefined {
   return match[1].toUpperCase() as CefrLevel;
 }
 
-/**
- * Guards against non-vocabulary lines (tips, URLs, Vietnamese sentences, labels)
- * accidentally being imported as flashcard words.
- */
+function extractInlineIpa(raw: string): { ipa?: string; cleaned: string } {
+  const match = raw.match(INLINE_IPA_REGEX);
+  if (!match) return { cleaned: raw };
+  return {
+    ipa: match[1].trim(),
+    cleaned: raw.replace(INLINE_IPA_REGEX, ' ').replace(/\s+/g, ' ').trim(),
+  };
+}
+
 function isValidVocabWord(word: string): boolean {
   const w = word.trim();
   if (!w || w.length > 90) return false;
@@ -83,86 +112,122 @@ function isValidVocabWord(word: string): boolean {
   if (/https?:\/\//i.test(w)) return false;
   if (/^[\(\[]/.test(w)) return false;
   if (/[.:;!?]$/.test(w) && w.split(/\s+/).length >= 4) return false;
-  if (/^(cambridge dictionary|oxford dictionary|simple meaning|english meaning|definition|example|tip|note)$/i.test(w)) {
+  if (
+    /^(cambridge dictionary|oxford dictionary|simple meaning|english meaning|definition|example|example sentence|tip|note|meaning|vocabulary|word list)$/i.test(
+      w
+    )
+  ) {
     return false;
   }
   if (!/[A-Za-z]/.test(w)) return false;
   return true;
 }
 
-/**
- * Parses header lines such as:
- *   "Fraught (Adjective): Đầy rẫy (nguy hiểm, khó khăn), lo âu, căng thẳng."
- *   "1. Notoriously (Khét tiếng, nổi tiếng vì điều gì đó xấu/cực đoan)"
- *   "2. Break the ice (Phá băng)"
- */
-function parseHeaderLine(rawLine: string): {
+interface ParsedHeader {
   word: string;
   partOfSpeech?: string;
+  ipa?: string;
   vietnameseMeaning?: string;
   englishMeaning?: string;
+  cambridgeUrl?: string;
   cefr?: CefrLevel;
-} | null {
-  if (NOTE_OR_TIP_LINE_REGEX.test(rawLine)) return null;
+}
 
-  // Format A: "Fraught (Adjective): Đầy rẫy (nguy hiểm, khó khăn), lo âu, căng thẳng."
-  const wordPosMatch = rawLine.match(WORD_POS_COLON_HEADER_REGEX);
-  if (wordPosMatch) {
-    const candidateWord = cleanWordToken(wordPosMatch[1]);
-    const insideParen = wordPosMatch[2].trim();
-    const afterColon = wordPosMatch[3].trim();
-    const cefr = extractInlineCefr(insideParen) || extractInlineCefr(afterColon);
+/**
+ * Universally parses any English vocabulary header line format:
+ * - "1. Fraught (Adjective): Đầy rẫy (nguy hiểm, khó khăn), lo âu."
+ * - "2. Notoriously (Khét tiếng, nổi tiếng...)"
+ * - "**Resilient** /rɪˈzɪl.i.ənt/ (C1) - kiên cường"
+ * - "3. Entangled: bị vướng vào, rắc rối"
+ * - "4. Break the ice"
+ */
+function parseHeaderLine(rawLine: string): ParsedHeader | null {
+  const stripped = stripMarkdownDecorators(rawLine);
+  if (!stripped || NOTE_OR_TIP_LINE_REGEX.test(stripped)) return null;
+
+  // Never treat an explicit field label line as a word header
+  if (LABEL_PATTERN.test(stripped)) return null;
+
+  const { url, cleaned: withoutUrl } = extractUrlFromText(stripped);
+  const { ipa, cleaned: withoutIpa } = extractInlineIpa(withoutUrl);
+  const withoutNum = stripLeadingNumber(withoutIpa);
+  const cefr = extractInlineCefr(withoutNum);
+
+  // Format A: "Word (POS / CEFR): Meaning" or "Word (POS) - Meaning"
+  const wordPosSep = withoutNum.match(WORD_POS_SEP_HEADER_REGEX);
+  if (wordPosSep) {
+    const candidateWord = cleanWordToken(wordPosSep[1]);
+    const insideParen = wordPosSep[2].trim();
+    const afterSep = wordPosSep[3].trim();
 
     if (isValidVocabWord(candidateWord)) {
       const cleanPos = insideParen
-        .replace(/\((A1|A2|B1|B2|C1|C2\+?)\)/gi, '')
         .replace(/\b(A1|A2|B1|B2|C1|C2\+?)\b/gi, '')
         .replace(/[,/]\s*$/, '')
         .trim();
 
-      const isVi = VIETNAMESE_CHAR_REGEX.test(afterColon);
+      const isVi = VIETNAMESE_CHAR_REGEX.test(afterSep);
       return {
         word: candidateWord,
         partOfSpeech: cleanPos || undefined,
-        vietnameseMeaning: isVi ? afterColon : undefined,
-        englishMeaning: !isVi ? afterColon : undefined,
+        ipa,
+        vietnameseMeaning: isVi ? afterSep : undefined,
+        englishMeaning: !isVi ? afterSep : undefined,
+        cambridgeUrl: url,
         cefr,
       };
     }
   }
 
-  const withoutNum = rawLine
-    .replace(/^["'“”\s]+/, '')
-    .replace(/["'“”\s]+$/, '')
-    .replace(/^[\s\-*•●◦▪]+/, '')
-    .replace(/^\d+[.)\]]\s*/, '')
-    .replace(/\*+/g, '')
-    .trim();
+  // Format B: "Word: Meaning" or "Word - Meaning" or "Word — Meaning"
+  const wordSep = withoutNum.match(WORD_COLON_OR_DASH_HEADER_REGEX);
+  if (wordSep) {
+    const candidateWord = cleanWordToken(wordSep[1]);
+    const afterSep = wordSep[2].trim();
+    if (isValidVocabWord(candidateWord) && afterSep) {
+      const isVi = VIETNAMESE_CHAR_REGEX.test(afterSep);
+      return {
+        word: candidateWord,
+        ipa,
+        vietnameseMeaning: isVi ? afterSep : undefined,
+        englishMeaning: !isVi ? afterSep : undefined,
+        cambridgeUrl: url,
+        cefr,
+      };
+    }
+  }
 
-  const cefr = extractInlineCefr(withoutNum);
-
-  // Format B: "Notoriously (Khét tiếng, ...)"
+  // Format C: "Word (Vietnamese or English meaning)" or "Word (POS)"
   const parenMatch = withoutNum.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
   if (parenMatch) {
     const candidateWord = cleanWordToken(parenMatch[1]);
     const inside = parenMatch[2].trim();
-    if (isValidVocabWord(candidateWord) && inside && !CEFR_TOKEN_REGEX.test(inside)) {
-      if (POS_REGEX.test(inside)) {
-        return { word: candidateWord, partOfSpeech: inside, cefr };
+    if (isValidVocabWord(candidateWord) && inside) {
+      if (CEFR_TOKEN_REGEX.test(inside)) {
+        return { word: candidateWord, ipa, cambridgeUrl: url, cefr: inside.toUpperCase() as CefrLevel };
       }
+      if (POS_REGEX.test(inside)) {
+        return { word: candidateWord, partOfSpeech: inside, ipa, cambridgeUrl: url, cefr };
+      }
+      const isVi = VIETNAMESE_CHAR_REGEX.test(inside);
       return {
         word: candidateWord,
-        vietnameseMeaning: VIETNAMESE_CHAR_REGEX.test(inside) ? inside : undefined,
-        englishMeaning: !VIETNAMESE_CHAR_REGEX.test(inside) ? inside : undefined,
+        ipa,
+        vietnameseMeaning: isVi ? inside : undefined,
+        englishMeaning: !isVi ? inside : undefined,
+        cambridgeUrl: url,
         cefr,
       };
     }
   }
 
+  // Format D: Bare word / phrasal verb / idiom / phrase
   const cleaned = cleanWordToken(withoutNum);
   if (!isValidVocabWord(cleaned)) return null;
   return {
     word: cleaned,
+    ipa,
+    cambridgeUrl: url,
     cefr,
   };
 }
@@ -207,15 +272,24 @@ function finalizeEntry(partial: Partial<ParsedEntry>): ParsedEntry | null {
   return entry;
 }
 
-function parseLabeledBlocks(lines: string[]): ParsedEntry[] | null {
-  const labelPattern =
-    /^(?:[-*•]\s*)?(?:\*\*)?(word|từ|từ vựng|term|vocab|en|english|english meaning|simple meaning|nghĩa anh|nghĩa tiếng anh|definition|def|vi|vietnamese|nghĩa việt|nghĩa tiếng việt|nghĩa|meaning|ex|example|ví dụ|vd|sentence|cambridge dictionary|oxford dictionary|dictionary|link|cambridge|url|ipa|phiên âm|pronunciation|pos|loại từ|từ loại|part of speech|cefr|level|cấp độ|trình độ)(?:\*\*)?\s*[:：]\s*(.*)$/i;
-  const numberedHeaderPattern = /^["'“”\s]*(?:[-*•]\s*)?\d+[.)\]]\s+(.+)$/;
+function applyHeaderToCurrent(current: Partial<ParsedEntry>, parsed: ParsedHeader) {
+  current.word = parsed.word;
+  if (parsed.partOfSpeech) current.partOfSpeech = parsed.partOfSpeech;
+  if (parsed.ipa) current.ipa = parsed.ipa;
+  if (parsed.vietnameseMeaning) current.vietnameseMeaning = parsed.vietnameseMeaning;
+  if (parsed.englishMeaning) current.englishMeaning = parsed.englishMeaning;
+  if (parsed.cambridgeUrl) current.cambridgeUrl = parsed.cambridgeUrl;
+  if (parsed.cefr) current.cefr = parsed.cefr;
+}
 
-  const labelMatches = lines.filter((line) => labelPattern.test(line.trim())).length;
-  const wordPosHeaderMatches = lines.filter((line) => WORD_POS_COLON_HEADER_REGEX.test(line.trim())).length;
+function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntry[] | null {
+  const labelMatches = lines.filter((line) => LABEL_PATTERN.test(stripMarkdownDecorators(line))).length;
+  const headerWithSepMatches = lines.filter((line) => {
+    const s = stripLeadingNumber(stripMarkdownDecorators(line));
+    return WORD_POS_SEP_HEADER_REGEX.test(s);
+  }).length;
 
-  if (labelMatches < 1 && wordPosHeaderMatches < 1) return null;
+  if (labelMatches < 1 && headerWithSepMatches < 1) return null;
 
   const entries: ParsedEntry[] = [];
   let current: Partial<ParsedEntry> = {};
@@ -229,7 +303,6 @@ function parseLabeledBlocks(lines: string[]): ParsedEntry[] | null {
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) {
-      // Blank line only flushes if current entry already has a word AND at least one detail
       if (
         current.word &&
         (current.englishMeaning || current.vietnameseMeaning || current.example || current.cambridgeUrl)
@@ -239,40 +312,31 @@ function parseLabeledBlocks(lines: string[]): ParsedEntry[] | null {
       continue;
     }
 
-    // Skip commentary / tip lines like "(Mẹo: Từ này dùng nghĩa bóng rất hay...)"
-    if (NOTE_OR_TIP_LINE_REGEX.test(line)) {
+    const stripped = stripMarkdownDecorators(line);
+    if (!stripped) continue;
+
+    // Ignore tip/note commentary lines (e.g. "(Mẹo: ...)") cleanly without breaking current card
+    if (NOTE_OR_TIP_LINE_REGEX.test(stripped)) {
       continue;
     }
 
-    // 1. Check "Word (POS): Meaning" header BEFORE generic labelPattern so "Fraught (Adjective): ..." starts a card!
-    if (WORD_POS_COLON_HEADER_REGEX.test(line)) {
-      const parsedHeader = parseHeaderLine(line);
-      if (parsedHeader) {
-        if (current.word) flush();
-        current.word = parsedHeader.word;
-        if (parsedHeader.partOfSpeech) current.partOfSpeech = parsedHeader.partOfSpeech;
-        if (parsedHeader.vietnameseMeaning) current.vietnameseMeaning = parsedHeader.vietnameseMeaning;
-        if (parsedHeader.englishMeaning) current.englishMeaning = parsedHeader.englishMeaning;
-        if (parsedHeader.cefr) current.cefr = parsedHeader.cefr;
-        continue;
-      }
-    }
-
-    // 2. Check explicit field labels
-    const match = line.match(labelPattern);
-    if (match) {
-      const key = match[1].toLowerCase().trim();
-      const rawValue = match[2].trim();
+    // 1. Check explicit field labels FIRST (e.g. "Simple meaning:", "Cambridge Dictionary:", "Từ loại:", "Ví dụ:")
+    const labelMatch = stripped.match(LABEL_PATTERN);
+    if (labelMatch) {
+      const key = labelMatch[1].toLowerCase().trim();
+      const rawValue = labelMatch[2].trim();
 
       if (key === 'word' || key === 'từ' || key === 'từ vựng' || key === 'term' || key === 'vocab') {
         if (current.word) flush();
         const parsed = parseHeaderLine(rawValue);
         if (parsed) {
-          current.word = parsed.word;
-          if (parsed.partOfSpeech) current.partOfSpeech = parsed.partOfSpeech;
-          if (parsed.vietnameseMeaning) current.vietnameseMeaning = parsed.vietnameseMeaning;
-          if (parsed.englishMeaning) current.englishMeaning = parsed.englishMeaning;
-          if (parsed.cefr) current.cefr = parsed.cefr;
+          applyHeaderToCurrent(current, parsed);
+        } else {
+          skipped.push({
+            raw: line,
+            reasonVi: 'Không nhận diện được từ tiếng Anh hợp lệ',
+            reasonEn: 'Not a valid English word or phrase',
+          });
         }
       } else if (
         key === 'en' ||
@@ -282,7 +346,8 @@ function parseLabeledBlocks(lines: string[]): ParsedEntry[] | null {
         key === 'nghĩa anh' ||
         key === 'nghĩa tiếng anh' ||
         key === 'definition' ||
-        key === 'def'
+        key === 'def' ||
+        key === 'định nghĩa'
       ) {
         current.englishMeaning = rawValue.replace(/["”]+$/, '').trim();
       } else if (
@@ -298,13 +363,22 @@ function parseLabeledBlocks(lines: string[]): ParsedEntry[] | null {
         } else {
           current.vietnameseMeaning = rawValue;
         }
-      } else if (key === 'ex' || key === 'example' || key === 'ví dụ' || key === 'vd' || key === 'sentence') {
+      } else if (
+        key === 'ex' ||
+        key === 'example' ||
+        key === 'example sentence' ||
+        key === 'ví dụ' ||
+        key === 'ví dụ câu' ||
+        key === 'vd' ||
+        key === 'sentence'
+      ) {
         current.example = rawValue.replace(/["”]+$/, '').trim();
       } else if (
         key === 'cambridge dictionary' ||
         key === 'oxford dictionary' ||
         key === 'dictionary' ||
         key === 'link' ||
+        key === 'link tham khảo' ||
         key === 'cambridge' ||
         key === 'url'
       ) {
@@ -339,30 +413,37 @@ function parseLabeledBlocks(lines: string[]): ParsedEntry[] | null {
       continue;
     }
 
-    // 3. Numbered header line starting a new entry (e.g. "2. Proximity (Sự gần gũi, ...)")
-    if (numberedHeaderPattern.test(line)) {
-      const parsed = parseHeaderLine(line);
-      if (parsed) {
-        if (current.word) flush();
-        current.word = parsed.word;
-        if (parsed.partOfSpeech) current.partOfSpeech = parsed.partOfSpeech;
-        if (parsed.vietnameseMeaning) current.vietnameseMeaning = parsed.vietnameseMeaning;
-        if (parsed.englishMeaning) current.englishMeaning = parsed.englishMeaning;
-        if (parsed.cefr) current.cefr = parsed.cefr;
-      }
+    // 2. Standalone URL line belonging to the current card
+    const { url: standaloneUrl, cleaned: afterStandaloneUrl } = extractUrlFromText(stripped);
+    if (standaloneUrl && !afterStandaloneUrl && current.word) {
+      current.cambridgeUrl = standaloneUrl;
       continue;
     }
 
-    // 4. Standalone unnumbered header line if it's a valid English word/phrase
-    const parsedStandalone = parseHeaderLine(line);
-    if (parsedStandalone) {
+    // 3. Try parsing as a new vocabulary header (handles numbered, bulleted, bold, "Word (POS): ...", "Word - ...", "Word (...)", or bare word)
+    const parsedHeader = parseHeaderLine(stripped);
+    if (parsedHeader) {
       if (current.word) flush();
-      current.word = parsedStandalone.word;
-      if (parsedStandalone.partOfSpeech) current.partOfSpeech = parsedStandalone.partOfSpeech;
-      if (parsedStandalone.vietnameseMeaning) current.vietnameseMeaning = parsedStandalone.vietnameseMeaning;
-      if (parsedStandalone.englishMeaning) current.englishMeaning = parsedStandalone.englishMeaning;
-      if (parsedStandalone.cefr) current.cefr = parsedStandalone.cefr;
+      applyHeaderToCurrent(current, parsedHeader);
+      continue;
     }
+
+    // 4. If we're inside a card and hit an unlabeled Vietnamese line while vietnameseMeaning is empty, attach it instead of dropping!
+    if (current.word && VIETNAMESE_CHAR_REGEX.test(stripped) && !current.vietnameseMeaning) {
+      current.vietnameseMeaning = stripped;
+      continue;
+    }
+
+    // 5. Unrecognized standalone line -> report explicitly in skipped list
+    skipped.push({
+      raw: line,
+      reasonVi: VIETNAMESE_CHAR_REGEX.test(stripped)
+        ? 'Dòng tiếng Việt thuần (không có từ tiếng Anh)'
+        : 'Không nhận diện được định dạng từ vựng hợp lệ',
+      reasonEn: VIETNAMESE_CHAR_REGEX.test(stripped)
+        ? 'Vietnamese-only line (no English term)'
+        : 'Unrecognized vocabulary line format',
+    });
   }
 
   if (current.word) flush();
@@ -433,47 +514,32 @@ function parseSingleLine(line: string): ParsedEntry | null {
     }
   }
 
-  const separatorMatch = trimmed.match(/^(.+?)\s+(?:[-–—:]|=>|->)\s+(.+)$/);
-  if (separatorMatch) {
-    const left = cleanWordToken(separatorMatch[1]);
-    const right = separatorMatch[2].trim();
-    if (isValidVocabWord(left) && right) {
-      const partial: Partial<ParsedEntry> = { word: left };
-      const { url } = extractUrlFromText(right);
-      if (url || URL_REGEX.test(right)) {
-        partial.cambridgeUrl = url || right;
-      } else if (VIETNAMESE_CHAR_REGEX.test(right)) {
-        partial.vietnameseMeaning = right;
-      } else {
-        partial.englishMeaning = right;
-      }
-      return finalizeEntry(partial);
-    }
-  }
-
   const header = parseHeaderLine(trimmed);
   if (!header) return null;
   return finalizeEntry({
     word: header.word,
     partOfSpeech: header.partOfSpeech,
+    ipa: header.ipa,
     vietnameseMeaning: header.vietnameseMeaning,
     englishMeaning: header.englishMeaning,
+    cambridgeUrl: header.cambridgeUrl,
     cefr: header.cefr,
   });
 }
 
-export function parseRawVocabularyText(text: string): ParsedEntry[] {
+export function parseVocabularyDetailed(text: string): ParseResult {
   const normalized = text
     .replace(/\r\n/g, '\n')
     .trim()
     .replace(/^["“]+/, '')
     .replace(/["”]+$/, '')
     .trim();
-  if (!normalized) return [];
+  if (!normalized) return { entries: [], skipped: [] };
 
   const lines = normalized.split('\n');
+  const skipped: SkippedItem[] = [];
 
-  const labeled = parseLabeledBlocks(lines);
+  const labeled = parseLabeledBlocks(lines, skipped);
   let rawEntries: ParsedEntry[] = [];
 
   if (labeled) {
@@ -496,14 +562,34 @@ export function parseRawVocabularyText(text: string): ParsedEntry[] {
         if (commaItems.length > 1 && commaItems.every((item) => item.split(/\s+/).length <= 3)) {
           for (const item of commaItems) {
             const parsed = finalizeEntry({ word: item });
-            if (parsed) rawEntries.push(parsed);
+            if (parsed) {
+              rawEntries.push(parsed);
+            } else {
+              skipped.push({
+                raw: item,
+                reasonVi: 'Không phải từ tiếng Anh hợp lệ',
+                reasonEn: 'Not a valid English word',
+              });
+            }
           }
           continue;
         }
       }
 
       const parsed = parseSingleLine(trimmed);
-      if (parsed) rawEntries.push(parsed);
+      if (parsed) {
+        rawEntries.push(parsed);
+      } else {
+        skipped.push({
+          raw: trimmed,
+          reasonVi: VIETNAMESE_CHAR_REGEX.test(trimmed)
+            ? 'Dòng tiếng Việt (không phải từ vựng tiếng Anh)'
+            : 'Không thể nhận diện định dạng từ vựng',
+          reasonEn: VIETNAMESE_CHAR_REGEX.test(trimmed)
+            ? 'Vietnamese line (not an English term)'
+            : 'Unrecognized vocabulary format',
+        });
+      }
     }
   }
 
@@ -516,5 +602,12 @@ export function parseRawVocabularyText(text: string): ParsedEntry[] {
     }
   }
 
-  return Array.from(byWord.values());
+  return {
+    entries: Array.from(byWord.values()),
+    skipped,
+  };
+}
+
+export function parseRawVocabularyText(text: string): ParsedEntry[] {
+  return parseVocabularyDetailed(text).entries;
 }
