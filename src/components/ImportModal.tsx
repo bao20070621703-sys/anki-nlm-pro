@@ -29,6 +29,7 @@ import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
 
 interface ImportModalProps {
   topics: Topic[];
+  existingWords: string[];
   defaultTopicId: string;
   lang: AppLanguage;
   onClose: () => void;
@@ -46,6 +47,7 @@ pragmatic | Practical and sensible | thực tế, thực dụng | We need a prag
 
 export default function ImportModal({
   topics,
+  existingWords,
   defaultTopicId,
   lang,
   onClose,
@@ -85,11 +87,23 @@ export default function ImportModal({
   const [importError, setImportError] = useState('');
   const [progressText, setProgressText] = useState('');
 
+  const existingWordSet = useMemo(
+    () => new Set(existingWords.map((w) => w.trim().toLowerCase())),
+    [existingWords]
+  );
+
   const parsedEntries = useMemo(() => parseRawVocabularyText(rawText), [rawText]);
 
+  const newEntries = useMemo(
+    () => parsedEntries.filter((e) => !existingWordSet.has(e.word.trim().toLowerCase())),
+    [parsedEntries, existingWordSet]
+  );
+
+  const duplicateCount = parsedEntries.length - newEntries.length;
+
   const completeCount = useMemo(
-    () => parsedEntries.filter((e) => e.isComplete).length,
-    [parsedEntries]
+    () => newEntries.filter((e) => e.isComplete).length,
+    [newEntries]
   );
 
   const resolveForcedTopicId = (): string | null => {
@@ -209,7 +223,14 @@ export default function ImportModal({
   };
 
   const handleConfirmBatchImport = async () => {
-    if (parsedEntries.length === 0) return;
+    if (newEntries.length === 0) {
+      setImportError(
+        lang === 'en'
+          ? 'All detected words already exist in your library (skipped).'
+          : 'Tất cả các từ nhận diện được đều đã có sẵn trong thư viện (đã bỏ qua).'
+      );
+      return;
+    }
     setIsImporting(true);
     setImportError('');
 
@@ -218,12 +239,12 @@ export default function ImportModal({
       const BATCH_SIZE = 16;
       const enrichedAll: ParsedEntry[] = [];
 
-      for (let i = 0; i < parsedEntries.length; i += BATCH_SIZE) {
-        const chunk = parsedEntries.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < newEntries.length; i += BATCH_SIZE) {
+        const chunk = newEntries.slice(i, i + BATCH_SIZE);
         setProgressText(
           lang === 'en'
-            ? `Looking up definitions & classifying topics (${Math.min(i + chunk.length, parsedEntries.length)}/${parsedEntries.length})...`
-            : `Đang tra cứu & phân loại chủ đề (${Math.min(i + chunk.length, parsedEntries.length)}/${parsedEntries.length} mục)...`
+            ? `Filling missing fields & classifying (${Math.min(i + chunk.length, newEntries.length)}/${newEntries.length})...`
+            : `Đang bổ sung thông tin còn thiếu & phân loại (${Math.min(i + chunk.length, newEntries.length)}/${newEntries.length} từ mới)...`
         );
         const res = await fetch('/api/lookup', {
           method: 'POST',
@@ -253,7 +274,16 @@ export default function ImportModal({
 
   const handleConfirmSingleImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!singleWord.trim()) return;
+    const cleanedSingle = singleWord.trim();
+    if (!cleanedSingle) return;
+    if (existingWordSet.has(cleanedSingle.toLowerCase())) {
+      setImportError(
+        lang === 'en'
+          ? `"${cleanedSingle}" already exists in your library (skipped).`
+          : `Từ "${cleanedSingle}" đã có trong thư viện của bạn (bỏ qua không thêm trùng).`
+      );
+      return;
+    }
     setIsImporting(true);
     setImportError('');
 
@@ -484,47 +514,56 @@ export default function ImportModal({
 
               {parsedEntries.length > 0 && (
                 <div className="rounded-2xl border border-stone-200 dark:border-stone-800 overflow-hidden">
-                  <div className="px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900/80 flex items-center justify-between text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  <div className="px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900/80 flex items-center justify-between gap-2 flex-wrap text-xs font-semibold text-stone-700 dark:text-stone-300">
                     <span>
                       {lang === 'en'
-                        ? `Detected ${parsedEntries.length} items`
-                        : `Đã nhận diện ${parsedEntries.length} mục`}
+                        ? `Detected ${parsedEntries.length} items (${newEntries.length} new${duplicateCount > 0 ? `, ${duplicateCount} duplicates skipped` : ''})`
+                        : `Nhận diện ${parsedEntries.length} mục (${newEntries.length} mới${duplicateCount > 0 ? `, ${duplicateCount} trùng sẽ bỏ qua` : ''})`}
                     </span>
                     <span>
                       {completeCount} {lang === 'en' ? 'complete' : 'đủ nghĩa'} •{' '}
-                      {parsedEntries.length - completeCount}{' '}
-                      {lang === 'en' ? 'auto-lookup' : 'tự tra cứu'}
+                      {newEntries.length - completeCount}{' '}
+                      {lang === 'en' ? 'fill missing' : 'tự bổ sung thiếu'}
                     </span>
                   </div>
                   <div className="max-h-48 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800">
                     {parsedEntries.map((item, idx) => {
                       const et = item.entryType || 'word';
+                      const isDup = existingWordSet.has(item.word.trim().toLowerCase());
                       return (
                         <div
                           key={`${item.word}-${idx}`}
-                          className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs bg-white dark:bg-[#181b22]"
+                          className={`px-4 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                            isDup
+                              ? 'bg-stone-50/70 dark:bg-stone-900/40 opacity-65'
+                              : 'bg-white dark:bg-[#181b22]'
+                          }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-bold text-stone-900 dark:text-stone-100 truncate">
                               {item.word}
                             </span>
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${getEntryTypeBadgeClasses(
+                              className={`px-2 py-0.5 rounded text-xs font-semibold border shrink-0 ${getEntryTypeBadgeClasses(
                                 et
                               )}`}
                             >
                               {t.entryTypes[et]}
                             </span>
                           </div>
-                          {item.isComplete ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold shrink-0">
+                          {isDup ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 dark:bg-stone-800 dark:text-stone-300 font-semibold shrink-0">
+                              {lang === 'en' ? 'Exists — skip' : 'Đã có — bỏ qua'}
+                            </span>
+                          ) : item.isComplete ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 font-semibold shrink-0">
                               <CheckCircle2 className="w-3 h-3" />
                               {lang === 'en' ? 'Complete' : 'Đủ thông tin'}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold shrink-0">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 dark:bg-teal-950/60 dark:text-teal-200 font-semibold shrink-0">
                               <Sparkles className="w-3 h-3" />
-                              {lang === 'en' ? 'Auto lookup' : 'Tự tra cứu'}
+                              {lang === 'en' ? 'Fill missing' : 'Bổ sung thiếu'}
                             </span>
                           )}
                         </div>
@@ -707,8 +746,8 @@ export default function ImportModal({
             <button
               type="button"
               onClick={handleConfirmBatchImport}
-              disabled={isImporting || parsedEntries.length === 0}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-sm disabled:opacity-50"
+              disabled={isImporting || newEntries.length === 0}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-sm font-semibold shadow-sm disabled:opacity-50"
             >
               {isImporting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -716,7 +755,7 @@ export default function ImportModal({
                 <Sparkles className="w-4 h-4" />
               )}
               <span>
-                {t.importSubmit} {parsedEntries.length > 0 ? `(${parsedEntries.length})` : ''}
+                {t.importSubmit} {newEntries.length > 0 ? `(${newEntries.length})` : ''}
               </span>
             </button>
           )}

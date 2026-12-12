@@ -375,48 +375,30 @@ export default function HomePage() {
 
   const handleImportCards = useCallback(
     (incomingCards: Flashcard[], focusTopicId: string | 'ALL') => {
-      const existingByWord = new Map<string, Flashcard>();
-      for (const card of cards) {
-        existingByWord.set(card.word.toLowerCase(), card);
-      }
-
-      const upsertedList: Flashcard[] = [];
-      const updatedMap = new Map<string, Flashcard>(cards.map((c) => [c.id, c]));
+      const existingWordSet = new Set(cards.map((c) => c.word.trim().toLowerCase()));
+      const addedList: Flashcard[] = [];
 
       for (const incoming of incomingCards) {
-        const key = incoming.word.toLowerCase();
-        const existing = existingByWord.get(key);
-        if (existing) {
-          const merged: Flashcard = {
-            ...existing,
-            topicId: incoming.topicId || existing.topicId,
-            entryType: incoming.entryType || existing.entryType,
-            partOfSpeech: incoming.partOfSpeech || existing.partOfSpeech,
-            ipa: incoming.ipa || existing.ipa,
-            audioUrl: incoming.audioUrl || existing.audioUrl,
-            cefr: incoming.cefr !== 'UNKNOWN' ? incoming.cefr : existing.cefr,
-            englishMeaning: incoming.englishMeaning || existing.englishMeaning,
-            example: incoming.example || existing.example,
-            vietnameseMeaning: incoming.vietnameseMeaning || existing.vietnameseMeaning,
-            cambridgeUrl: incoming.cambridgeUrl || existing.cambridgeUrl,
-            updatedAt: Date.now(),
-          };
-          updatedMap.set(existing.id, merged);
-          upsertedList.push(merged);
-        } else {
-          updatedMap.set(incoming.id, incoming);
-          existingByWord.set(key, incoming);
-          upsertedList.push(incoming);
+        const key = incoming.word.trim().toLowerCase();
+        // Strictly skip any word that already exists in the user's library
+        if (existingWordSet.has(key)) {
+          continue;
         }
+        existingWordSet.add(key);
+        addedList.push(incoming);
       }
 
-      const nextCards = Array.from(updatedMap.values());
+      if (addedList.length === 0) {
+        return;
+      }
+
+      const nextCards = [...cards, ...addedList];
       persistAll(decks, nextCards, topics, dailyLogs);
       setSelectedTopicId(focusTopicId);
       setActiveTab('study');
 
-      if (user && !isGuest && upsertedList.length > 0) {
-        upsertCardsInCloud(user.uid, upsertedList).catch(() => {});
+      if (user && !isGuest) {
+        upsertCardsInCloud(user.uid, addedList).catch(() => {});
       }
     },
     [cards, decks, topics, dailyLogs, persistAll, user, isGuest]
@@ -650,6 +632,7 @@ export default function HomePage() {
       {isImportOpen && (
         <ImportModal
           topics={topics}
+          existingWords={cards.map((c) => c.word)}
           defaultTopicId={selectedTopicId}
           lang={lang}
           onClose={() => setIsImportOpen(false)}
