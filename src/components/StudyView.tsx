@@ -432,57 +432,63 @@ export default function StudyView({
           </button>
         </div>
       ) : sessionComplete || !currentCard ? (
-        /* END-OF-SESSION DETAILED PROGRESS REPORT */
+        /* END-OF-SESSION DETAILED PROGRESS REPORT (Flat editorial layout, zero nested cards) */
         <div className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 space-y-6 shadow-sm">
-          <div className="text-center space-y-2">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <h3 className="text-2xl font-bold text-stone-900 dark:text-stone-50">
-              {t.sessionDoneTitle}
+          <div className="space-y-1.5">
+            <h3 className="font-display text-2xl sm:text-3xl font-bold text-stone-950 dark:text-stone-50 flex items-center gap-2.5">
+              <CheckCircle2 className="w-7 h-7 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span>{t.sessionDoneTitle}</span>
             </h3>
-            <p className="text-sm text-stone-500 dark:text-stone-400">{t.sessionDoneSub}</p>
+            <p className="text-sm text-stone-600 dark:text-stone-300 text-pretty">
+              {t.sessionDoneSub}
+            </p>
           </div>
 
-          {/* Summary KPIs */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40 p-3 text-center">
-              <div className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
+          {/* Summary KPIs — clean divided stat strip (no nested cards) */}
+          <div className="grid grid-cols-3 divide-x divide-stone-200 dark:divide-stone-800 border-y border-stone-200 dark:border-stone-800 py-4">
+            <div className="px-2 text-center">
+              <div className="text-2xl font-extrabold text-teal-700 dark:text-teal-400">
                 {completedTurns}
               </div>
-              <div className="text-xs text-stone-600 dark:text-stone-400">{t.statTotalTurns}</div>
+              <div className="text-xs font-medium text-stone-600 dark:text-stone-300 mt-0.5">
+                {t.statTotalTurns}
+              </div>
             </div>
-            <div className="rounded-2xl bg-stone-50 dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 p-3 text-center">
-              <div className="text-xl font-bold text-stone-800 dark:text-stone-100">
+            <div className="px-2 text-center">
+              <div className="text-2xl font-extrabold text-stone-900 dark:text-stone-100">
                 {reportItems.length}
               </div>
-              <div className="text-xs text-stone-600 dark:text-stone-400">{t.statUniqueWords}</div>
+              <div className="text-xs font-medium text-stone-600 dark:text-stone-300 mt-0.5">
+                {t.statUniqueWords}
+              </div>
             </div>
-            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40 p-3 text-center">
-              <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
+            <div className="px-2 text-center">
+              <div className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
                 {improvedCount}/{reportItems.length}
               </div>
-              <div className="text-xs text-stone-600 dark:text-stone-400">{t.statImproved}</div>
+              <div className="text-xs font-medium text-stone-600 dark:text-stone-300 mt-0.5">
+                {t.statImproved}
+              </div>
             </div>
           </div>
 
-          {/* Rating counts */}
-          <div className="grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="rounded-xl bg-rose-50/70 dark:bg-rose-950/30 py-2 px-3 text-rose-700 dark:text-rose-300 font-semibold">
+          {/* Rating counts — clean inline pills */}
+          <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-semibold">
+            <span className="text-rose-700 dark:text-rose-300">
               {t.rateUnlearned}: {sessionStats.unlearned}
-            </div>
-            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 py-2 px-3 text-amber-700 dark:text-amber-300 font-semibold">
+            </span>
+            <span className="text-amber-800 dark:text-amber-300">
               {t.rateSomewhat}: {sessionStats.somewhat}
-            </div>
-            <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 py-2 px-3 text-emerald-700 dark:text-emerald-300 font-semibold">
+            </span>
+            <span className="text-emerald-800 dark:text-emerald-300">
               {t.rateMastered}: {sessionStats.mastered}
-            </div>
+            </span>
           </div>
 
-          {/* Per-Word Progress Breakdown */}
+          {/* Per-Word Progress Breakdown — flat editorial table */}
           {reportItems.length > 0 && (
-            <div className="rounded-2xl border border-stone-200 dark:border-stone-800 overflow-hidden">
-              <div className="grid grid-cols-12 gap-2 px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900 text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            <div className="border-t border-stone-200 dark:border-stone-800 pt-2">
+              <div className="grid grid-cols-12 gap-2 px-2 py-2.5 text-xs font-bold uppercase tracking-wider text-stone-700 dark:text-stone-200 border-b border-stone-200 dark:border-stone-800">
                 <div className="col-span-4">{t.reportWordCol}</div>
                 <div className="col-span-5">{t.reportHistoryCol}</div>
                 <div className="col-span-3 text-right">{t.reportProgressCol}</div>
@@ -492,41 +498,41 @@ export default function StudyView({
                   const statusBadge = {
                     improved: {
                       text: t.progressImproved,
-                      cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+                      cls: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200',
                     },
                     mastered: {
                       text: t.progressMastered,
-                      cls: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300',
+                      cls: 'bg-teal-100 text-teal-900 dark:bg-teal-950/70 dark:text-teal-200',
                     },
                     steady: {
                       text: t.progressSteady,
-                      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+                      cls: 'bg-amber-100 text-amber-950 dark:bg-amber-950/70 dark:text-amber-200',
                     },
                     needs_work: {
                       text: t.progressNeedsWork,
-                      cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300',
+                      cls: 'bg-rose-100 text-rose-900 dark:bg-rose-950/70 dark:text-rose-200',
                     },
                   }[item.status];
 
                   return (
                     <div
                       key={item.cardId}
-                      className="grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs bg-white dark:bg-[#181b22]"
+                      className="grid grid-cols-12 gap-2 px-2 py-3 items-center text-xs"
                     >
                       <div className="col-span-4 min-w-0">
-                        <div className="font-bold text-stone-900 dark:text-stone-100 truncate">
+                        <div className="font-bold text-sm text-stone-900 dark:text-stone-100 truncate">
                           {item.word}
                         </div>
-                        <div className="flex items-center gap-1 mt-0.5">
+                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[10px] font-semibold border ${getEntryTypeBadgeClasses(
+                            className={`px-2 py-0.5 rounded-md text-xs font-semibold border ${getEntryTypeBadgeClasses(
                               item.entryType
                             )}`}
                           >
                             {t.entryTypes[item.entryType]}
                           </span>
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${getCefrBadgeClasses(
+                            className={`px-2 py-0.5 rounded-md text-xs font-bold border ${getCefrBadgeClasses(
                               item.cefr
                             )}`}
                           >
@@ -535,17 +541,17 @@ export default function StudyView({
                         </div>
                       </div>
 
-                      <div className="col-span-5 flex items-center gap-1 flex-wrap">
+                      <div className="col-span-5 flex items-center gap-1.5 flex-wrap">
                         {item.ratings.map((r, idx) => (
                           <React.Fragment key={idx}>
-                            {idx > 0 && <ArrowRight className="w-3 h-3 text-stone-400 shrink-0" />}
+                            {idx > 0 && <ArrowRight className="w-3.5 h-3.5 text-stone-500 shrink-0" />}
                             <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
+                              className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
                                 r === 'mastered'
-                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
                                   : r === 'somewhat'
-                                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                                    : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                    ? 'bg-amber-100 text-amber-950 dark:bg-amber-950/70 dark:text-amber-200'
+                                    : 'bg-rose-100 text-rose-900 dark:bg-rose-950/70 dark:text-rose-200'
                               }`}
                             >
                               {t.ratings[r]}
@@ -556,9 +562,9 @@ export default function StudyView({
 
                       <div className="col-span-3 flex justify-end">
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge.cls}`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${statusBadge.cls}`}
                         >
-                          {item.status === 'improved' && <TrendingUp className="w-3 h-3" />}
+                          {item.status === 'improved' && <TrendingUp className="w-3.5 h-3.5" />}
                           {statusBadge.text}
                         </span>
                       </div>
@@ -573,7 +579,7 @@ export default function StudyView({
             <button
               type="button"
               onClick={() => startNewSession(turnBonus)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-sm font-semibold shadow-sm"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-teal-700 dark:hover:bg-teal-600 text-sm font-semibold shadow-sm"
             >
               <RotateCcw className="w-4 h-4" />
               <span>{t.studyAgainBtn}</span>

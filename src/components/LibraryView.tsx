@@ -33,7 +33,7 @@ interface LibraryViewProps {
   onCreateTopic: (name: string) => Topic;
   onRenameTopic: (topicId: string, newName: string) => void;
   onDeleteTopic: (topicId: string) => void;
-  onAutoClassifyAll: () => void;
+  onAutoClassifyAll: () => { total: number; updated: number };
   onStudyTopic: (topicId: string) => void;
   onEditCard: (card: Flashcard) => void;
   onDeleteCard: (cardId: string) => void;
@@ -74,7 +74,24 @@ export default function LibraryView({
   const [newTopicName, setNewTopicName] = useState('');
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
   const [editingTopicName, setEditingTopicName] = useState('');
+  const [classifyNotice, setClassifyNotice] = useState('');
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const handleTriggerAutoClassify = () => {
+    const result = onAutoClassifyAll();
+    const msg =
+      result.updated > 0
+        ? lang === 'en'
+          ? `Reclassified ${result.updated}/${result.total} items into matching topics.`
+          : `Đã phân loại lại ${result.updated}/${result.total} thẻ vào chủ đề phù hợp.`
+        : lang === 'en'
+          ? `Checked all ${result.total} items — every card is already in its best topic.`
+          : `Đã kiểm tra ${result.total} thẻ — tất cả đều đã nằm đúng chủ đề.`;
+    setClassifyNotice(msg);
+    window.setTimeout(() => {
+      setClassifyNotice((prev) => (prev === msg ? '' : prev));
+    }, 4500);
+  };
 
   const activeTopicObj = useMemo(
     () => (activeTopicView && activeTopicView !== 'ALL' ? topics.find((tp) => tp.id === activeTopicView) || null : null),
@@ -178,7 +195,7 @@ export default function LibraryView({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={onAutoClassifyAll}
+              onClick={handleTriggerAutoClassify}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:hover:bg-teal-900/60 dark:text-teal-200 text-xs font-semibold transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -225,6 +242,14 @@ export default function LibraryView({
             />
           </div>
         </div>
+
+        {/* Auto-classify feedback notice */}
+        {classifyNotice && (
+          <div className="rounded-2xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 px-4 py-2.5 text-xs font-semibold text-teal-900 dark:text-teal-200 flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+            <span>{classifyNotice}</span>
+          </div>
+        )}
 
         {/* Visual Topic Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

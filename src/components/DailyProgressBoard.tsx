@@ -80,7 +80,7 @@ export default function DailyProgressBoard({ dailyLogs, lang }: DailyProgressBoa
             <BarChart3 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
             <span>{t.dailyBoardTitle}</span>
           </h3>
-          <p className="text-xs text-stone-600 dark:text-stone-300 mt-0.5">{t.dailyBoardSub}</p>
+          <p className="text-xs text-stone-600 dark:text-stone-300 mt-0.5 text-pretty">{t.dailyBoardSub}</p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">

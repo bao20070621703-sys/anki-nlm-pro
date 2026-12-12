@@ -265,7 +265,7 @@ export default function HomePage() {
     [topics, cards, decks, dailyLogs, selectedTopicId, persistAll, user, isGuest]
   );
 
-  const handleAutoClassifyAll = useCallback(() => {
+  const handleAutoClassifyAll = useCallback((): { total: number; updated: number } => {
     const now = Date.now();
     const changedCards: Flashcard[] = [];
     const nextCards = cards.map((card) => {
@@ -293,6 +293,7 @@ export default function HomePage() {
         upsertCardsInCloud(user.uid, changedCards).catch(() => {});
       }
     }
+    return { total: cards.length, updated: changedCards.length };
   }, [cards, decks, topics, dailyLogs, persistAll, user, isGuest]);
 
   const handleRateCard = useCallback(
