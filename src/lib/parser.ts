@@ -134,6 +134,66 @@ interface ParsedHeader {
   englishMeaning?: string;
   cambridgeUrl?: string;
   cefr?: CefrLevel;
+  derived?: Partial<ParsedEntry>[];
+}
+
+function normalizePosAbbrev(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const lower = raw.trim().toLowerCase().replace(/\.$/, '');
+  if (lower === 'n') return 'noun';
+  if (lower === 'v') return 'verb';
+  if (lower === 'adj') return 'adjective';
+  if (lower === 'adv') return 'adverb';
+  if (lower === 'prep') return 'preposition';
+  if (lower === 'conj') return 'conjunction';
+  return raw.trim();
+}
+
+/**
+ * Splits inline derived word-family notes after `->` or `→`, e.g.:
+ *   "bào mòn -> erosion(n) xói mòn"
+ * into { mainMeaning: "bào mòn", derived: [{ word: "erosion", partOfSpeech: "noun", vietnameseMeaning: "xói mòn" }] }.
+ */
+function extractInlineDerived(meaningText: string): {
+  mainMeaning: string;
+  derived: Partial<ParsedEntry>[];
+} {
+  const arrowParts = meaningText.split(/\s*(?:->|→)\s*/);
+  if (arrowParts.length < 2) {
+    return { mainMeaning: meaningText.trim(), derived: [] };
+  }
+
+  const mainMeaning = arrowParts[0].trim();
+  const derived: Partial<ParsedEntry>[] = [];
+
+  for (let i = 1; i < arrowParts.length; i += 1) {
+    const seg = arrowParts[i].trim();
+    if (!seg) continue;
+
+    // Match: "erosion(n) xói mòn" or "erosion (noun): xói mòn" or "erosion - xói mòn"
+    const m = seg.match(
+      /^([A-Za-z][A-Za-z\s'’-]{0,45}?)\s*(?:\(([^()]{1,25})\))?\s*(?:[:：]|[-–—])?\s*(.*)$/
+    );
+    if (m) {
+      const candidateWord = cleanWordToken(m[1]);
+      const posRaw = m[2]?.trim();
+      const restMeaning = m[3]?.trim();
+      if (isValidVocabWord(candidateWord)) {
+        const isVi = restMeaning ? VIETNAMESE_CHAR_REGEX.test(restMeaning) : false;
+        derived.push({
+          word: candidateWord,
+          partOfSpeech: normalizePosAbbrev(posRaw),
+          vietnameseMeaning: restMeaning && isVi ? restMeaning : undefined,
+          englishMeaning: restMeaning && !isVi ? restMeaning : undefined,
+        });
+      }
+    }
+  }
+
+  if (derived.length === 0) {
+    return { mainMeaning: meaningText.trim(), derived: [] };
+  }
+  return { mainMeaning, derived };
 }
 
 /**
@@ -169,15 +229,17 @@ function parseHeaderLine(rawLine: string): ParsedHeader | null {
         .replace(/[,/]\s*$/, '')
         .trim();
 
-      const isVi = VIETNAMESE_CHAR_REGEX.test(afterSep);
+      const { mainMeaning, derived } = extractInlineDerived(afterSep);
+      const isVi = VIETNAMESE_CHAR_REGEX.test(mainMeaning);
       return {
         word: candidateWord,
-        partOfSpeech: cleanPos || undefined,
+        partOfSpeech: normalizePosAbbrev(cleanPos) || undefined,
         ipa,
-        vietnameseMeaning: isVi ? afterSep : undefined,
-        englishMeaning: !isVi ? afterSep : undefined,
+        vietnameseMeaning: isVi ? mainMeaning : undefined,
+        englishMeaning: !isVi ? mainMeaning : undefined,
         cambridgeUrl: url,
         cefr,
+        derived: derived.length > 0 ? derived : undefined,
       };
     }
   }
@@ -296,11 +358,17 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
 
   const entries: ParsedEntry[] = [];
   let current: Partial<ParsedEntry> = {};
+  let pendingDerived: Partial<ParsedEntry>[] = [];
 
   const flush = () => {
     const finalized = finalizeEntry(current);
     if (finalized) entries.push(finalized);
+    for (const d of pendingDerived) {
+      const finDerived = finalizeEntry(d);
+      if (finDerived) entries.push(finDerived);
+    }
     current = {};
+    pendingDerived = [];
   };
 
   for (const rawLine of lines) {
@@ -334,6 +402,7 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
         const parsed = parseHeaderLine(rawValue);
         if (parsed) {
           applyHeaderToCurrent(current, parsed);
+          if (parsed.derived?.length) pendingDerived.push(...parsed.derived);
         } else {
           skipped.push({
             raw: line,
@@ -433,6 +502,7 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
     if (parsedHeader) {
       if (current.word) flush();
       applyHeaderToCurrent(current, parsedHeader);
+      if (parsedHeader.derived?.length) pendingDerived.push(...parsedHeader.derived);
       continue;
     }
 
