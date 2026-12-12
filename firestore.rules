@@ -1,0 +1,190 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // All user data is strictly scoped under /users/{userId}.
+    // The parent /users/{userId} document is not used and has no
+    // read/write access; all application data resides in the
+    // `decks` and `cards` subcollections.
+    //
+    // Collection: /users/{userId}/decks/{deckId}
+    // Document ID: deckId (string, 1..100 chars)
+    // Required & Allowed Fields (exact schema):
+    //   - id: string (required, immutable, == deckId, 1..100 chars)
+    //   - name: string (required, 1..120 chars)
+    //   - description: string (required, 0..500 chars)
+    //   - createdAt: number (required, immutable, int or float > 0)
+    //
+    // Collection: /users/{userId}/cards/{cardId}
+    // Document ID: cardId (string, 1..100 chars)
+    // Required & Allowed Fields (exact schema):
+    //   - id: string (required, immutable, == cardId, 1..100 chars)
+    //   - deckId: string (required, 1..100 chars)
+    //   - word: string (required, 1..150 chars)
+    //   - partOfSpeech: string (required, 0..60 chars)
+    //   - ipa: string (required, 0..120 chars)
+    //   - audioUrl: string (required, 0..500 chars)
+    //   - cefr: string (required, enum: A1|A2|B1|B2|C1|C2|C2+|UNKNOWN)
+    //   - englishMeaning: string (required, 0..1500 chars)
+    //   - example: string (required, 0..1500 chars)
+    //   - vietnameseMeaning: string (required, 0..1500 chars)
+    //   - cambridgeUrl: string (required, 0..500 chars)
+    //   - rating: null | string (required key, null or enum: unlearned|somewhat|mastered)
+    //   - intervalDays: number (required, int or float, 0..36500)
+    //   - easeFactor: number (required, int or float, 1.0..5.0)
+    //   - repetitions: int (required, 0..100000)
+    //   - nextReviewAt: number (required, int or float, >= 0)
+    //   - createdAt: number (required, immutable, int or float > 0)
+    //   - updatedAt: number (required, int or float > 0)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase Auth user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path under /users/{userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that all required fields exist in the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the incoming document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields are unchanged on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string type and inclusive length bounds
+    function validStringLength(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    // Validate int or float (> 0)
+    function isPositiveNumber(value) {
+      return (value is int || value is float) && value > 0;
+    }
+
+    // Validate int or float (>= 0)
+    function isNonNegativeNumber(value) {
+      return (value is int || value is float) && value >= 0;
+    }
+
+    // Validate int or float within an inclusive range
+    function isNumberInRange(value, minVal, maxVal) {
+      return (value is int || value is float) && value >= minVal && value <= maxVal;
+    }
+
+    // Validate integer within an inclusive range
+    function isIntInRange(value, minVal, maxVal) {
+      return value is int && value >= minVal && value <= maxVal;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidDeck(data, deckId) {
+      let allowedFields = ['id', 'name', 'description', 'createdAt'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data.id, 1, 100) &&
+             data.id == deckId &&
+             validStringLength(data.name, 1, 120) &&
+             validStringLength(data.description, 0, 500) &&
+             isPositiveNumber(data.createdAt);
+    }
+
+    function isValidCefr(cefr) {
+      return cefr is string &&
+             cefr in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'C2+', 'UNKNOWN'];
+    }
+
+    function isValidRating(rating) {
+      return rating == null ||
+             (rating is string && rating in ['unlearned', 'somewhat', 'mastered']);
+    }
+
+    function isValidCard(data, cardId) {
+      let allowedFields = [
+        'id', 'deckId', 'word', 'partOfSpeech', 'ipa', 'audioUrl',
+        'cefr', 'englishMeaning', 'example', 'vietnameseMeaning',
+        'cambridgeUrl', 'rating', 'intervalDays', 'easeFactor',
+        'repetitions', 'nextReviewAt', 'createdAt', 'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data.id, 1, 100) &&
+             data.id == cardId &&
+             validStringLength(data.deckId, 1, 100) &&
+             validStringLength(data.word, 1, 150) &&
+             validStringLength(data.partOfSpeech, 0, 60) &&
+             validStringLength(data.ipa, 0, 120) &&
+             validStringLength(data.audioUrl, 0, 500) &&
+             isValidCefr(data.cefr) &&
+             validStringLength(data.englishMeaning, 0, 1500) &&
+             validStringLength(data.example, 0, 1500) &&
+             validStringLength(data.vietnameseMeaning, 0, 1500) &&
+             validStringLength(data.cambridgeUrl, 0, 500) &&
+             isValidRating(data.rating) &&
+             isNumberInRange(data.intervalDays, 0, 36500) &&
+             isNumberInRange(data.easeFactor, 1.0, 5.0) &&
+             isIntInRange(data.repetitions, 0, 100000) &&
+             isNonNegativeNumber(data.nextReviewAt) &&
+             isPositiveNumber(data.createdAt) &&
+             isPositiveNumber(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Parent user document has no defined schema; deny direct access
+      allow read, write: if false;
+
+      match /decks/{deckId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidDeck(request.resource.data, deckId);
+        allow update: if isOwner(userId) &&
+                         isValidDeck(request.resource.data, deckId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /cards/{cardId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidCard(request.resource.data, cardId);
+        allow update: if isOwner(userId) &&
+                         isValidCard(request.resource.data, cardId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
