@@ -153,49 +153,74 @@ function normalizePosAbbrev(raw?: string): string | undefined {
 }
 
 /**
- * Splits inline derived word-family notes after `->` or `→`, e.g.:
- *   "bào mòn -> erosion(n) xói mòn"
- * into { mainMeaning: "bào mòn", derived: [{ word: "erosion", partOfSpeech: "noun", vietnameseMeaning: "xói mòn" }] }.
+ * Detects inline derived/related English words inside a meaning line regardless of separator
+ * (`->`, `→`, `=>`, `!=`, `≠`, `=`, `≈`, `;`, `/`, `|`, `+`, or space before `word(pos)`), e.g.:
+ *   - "bào mòn -> erosion(n) xói mòn"
+ *   - "bào mòn; erosion(n): xói mòn"
+ *   - "Kín đáo, không dễ thấy != Conspicuous"
+ *   - "Kín đáo, không dễ thấy / conspicuous (adj) dễ thấy"
  */
 function extractInlineDerived(meaningText: string): {
   mainMeaning: string;
   derived: Partial<ParsedEntry>[];
 } {
-  const arrowParts = meaningText.split(/\s*(?:->|→)\s*/);
-  if (arrowParts.length < 2) {
-    return { mainMeaning: meaningText.trim(), derived: [] };
-  }
-
-  const mainMeaning = arrowParts[0].trim();
   const derived: Partial<ParsedEntry>[] = [];
+  let mainMeaning = meaningText.trim();
 
-  for (let i = 1; i < arrowParts.length; i += 1) {
-    const seg = arrowParts[i].trim();
-    if (!seg) continue;
+  // Pattern 1: Any separator (or space) + English word/phrase + explicit POS tag like `erosion(n) xói mòn`
+  const posTaggedRegex =
+    /(?:\s*(?:->|→|=>|!=|≠|=|≈|\||;|\/|\+|,)\s*|\s+)([A-Za-z][A-Za-z'’-]{1,35}(?:\s+[A-Za-z'’-]{1,20}){0,2})\s*\((n\.?|v\.?|adj\.?|adv\.?|noun|verb|adjective|adverb|idiom|phrase|phrasal verb)\)\s*(?:[:：]|[-–—])?\s*([^;|→!=≠=≈]*)/gi;
 
-    // Only split into a separate derived card when explicitly tagged with a POS marker like `erosion(n)` or `erosion (noun)`
-    const m = seg.match(
-      /^([A-Za-z][A-Za-z\s'’-]{0,45}?)\s*\((n\.?|v\.?|adj\.?|adv\.?|noun|verb|adjective|adverb|idiom|phrase|phrasal verb)\)\s*(?:[:：]|[-–—])?\s*(.*)$/i
-    );
-    if (m) {
-      const candidateWord = cleanWordToken(m[1]);
-      const posRaw = m[2]?.trim();
-      const restMeaning = m[3]?.trim();
-      if (isValidVocabWord(candidateWord)) {
-        const isVi = restMeaning ? VIETNAMESE_CHAR_REGEX.test(restMeaning) : false;
-        derived.push({
-          word: candidateWord,
-          partOfSpeech: normalizePosAbbrev(posRaw),
-          vietnameseMeaning: restMeaning && isVi ? restMeaning : undefined,
-          englishMeaning: restMeaning && !isVi ? restMeaning : undefined,
-        });
-      }
+  let firstMatchIndex = -1;
+  let match: RegExpExecArray | null;
+  while ((match = posTaggedRegex.exec(meaningText)) !== null) {
+    const candidateWord = cleanWordToken(match[1]);
+    const posRaw = match[2]?.trim();
+    const restMeaning = match[3]?.trim().replace(/[,;\/|+]+$/, '').trim();
+    if (isValidVocabWord(candidateWord)) {
+      if (firstMatchIndex === -1) firstMatchIndex = match.index;
+      const isVi = restMeaning ? VIETNAMESE_CHAR_REGEX.test(restMeaning) : false;
+      derived.push({
+        word: candidateWord,
+        partOfSpeech: normalizePosAbbrev(posRaw),
+        vietnameseMeaning: restMeaning && isVi ? restMeaning : undefined,
+        englishMeaning: restMeaning && !isVi ? restMeaning : undefined,
+      });
     }
   }
 
-  if (derived.length === 0) {
-    return { mainMeaning: meaningText.trim(), derived: [] };
+  // Pattern 2: Explicit relation operators (`!=`, `≠`, `≈`, `=`) + English word without POS (e.g. `!= Conspicuous`)
+  const relationRegex =
+    /\s*(?:!=|≠|≈|=)\s*([A-Za-z][A-Za-z'’-]{2,35}(?:\s+[A-Za-z'’-]{1,20}){0,2})(?:\s*[:：\-–—]\s*([^;|→!=≠=≈]*))?/g;
+  while ((match = relationRegex.exec(meaningText)) !== null) {
+    const candidateWord = cleanWordToken(match[1]);
+    const restMeaning = match[2]?.trim().replace(/[,;\/|+]+$/, '').trim();
+    if (
+      isValidVocabWord(candidateWord) &&
+      !derived.some((d) => d.word?.toLowerCase() === candidateWord.toLowerCase())
+    ) {
+      if (firstMatchIndex === -1 || match.index < firstMatchIndex) {
+        firstMatchIndex = match.index;
+      }
+      const isVi = restMeaning ? VIETNAMESE_CHAR_REGEX.test(restMeaning) : false;
+      derived.push({
+        word: candidateWord,
+        vietnameseMeaning: restMeaning && isVi ? restMeaning : undefined,
+        englishMeaning: restMeaning && !isVi ? restMeaning : undefined,
+      });
+    }
   }
+
+  if (derived.length > 0 && firstMatchIndex > 0) {
+    const trimmedMain = meaningText
+      .slice(0, firstMatchIndex)
+      .replace(/[\s,;\/|+=~≠!=→>-]+$/, '')
+      .trim();
+    if (trimmedMain) {
+      mainMeaning = trimmedMain;
+    }
+  }
+
   return { mainMeaning, derived };
 }
 
