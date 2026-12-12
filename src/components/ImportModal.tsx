@@ -12,41 +12,57 @@ import {
   AlertCircle,
   FolderPlus,
 } from 'lucide-react';
-import { CefrLevel, Deck, Flashcard, LookupResponse, ParsedEntry } from '@/lib/types';
+import {
+  AppLanguage,
+  CefrLevel,
+  EntryType,
+  Flashcard,
+  LookupResponse,
+  ParsedEntry,
+  Topic,
+} from '@/lib/types';
 import { buildCambridgeUrl, parseRawVocabularyText } from '@/lib/parser';
+import { classifyTopic, detectEntryType } from '@/lib/classifier';
+import { DEFAULT_TOPIC_ID, getTopicName } from '@/lib/topics';
+import { DEFAULT_DECK_ID } from '@/lib/sampleData';
+import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
 
 interface ImportModalProps {
-  decks: Deck[];
-  defaultDeckId: string;
+  topics: Topic[];
+  defaultTopicId: string;
+  lang: AppLanguage;
   onClose: () => void;
-  onCreateDeck: (name: string) => Deck;
-  onImportCards: (newCards: Flashcard[], targetDeckId: string) => void;
+  onCreateTopic: (name: string) => Topic;
+  onImportCards: (newCards: Flashcard[], focusTopicId: string | 'ALL') => void;
 }
 
 type ImportTab = 'paste' | 'file' | 'single';
 
 const SAMPLE_PASTE = `resilient
-ubiquitous
-pragmatic | Practical and sensible | thực tế, thực dụng | We need a pragmatic plan. | https://dictionary.cambridge.org/dictionary/english/pragmatic
-ephemeral - ngắn ngủi, phù du`;
+carry out
+break the ice
+in the long run
+pragmatic | Practical and sensible | thực tế, thực dụng | We need a pragmatic plan. | https://dictionary.cambridge.org/dictionary/english/pragmatic`;
 
 export default function ImportModal({
-  decks,
-  defaultDeckId,
+  topics,
+  defaultTopicId,
+  lang,
   onClose,
-  onCreateDeck,
+  onCreateTopic,
   onImportCards,
 }: ImportModalProps) {
+  const t = UI_TEXT[lang];
   const [activeTab, setActiveTab] = useState<ImportTab>('paste');
-  const [targetDeckId, setTargetDeckId] = useState<string>(
-    defaultDeckId !== 'ALL' && decks.some((d) => d.id === defaultDeckId)
-      ? defaultDeckId
-      : decks[0]?.id || ''
+  // 'AUTO' means automatically classify every card into its semantic topic!
+  const [targetTopicId, setTargetTopicId] = useState<string>(
+    defaultTopicId !== 'ALL' && topics.some((tp) => tp.id === defaultTopicId)
+      ? defaultTopicId
+      : 'AUTO'
   );
-  const [isCreatingDeck, setIsCreatingDeck] = useState(false);
-  const [newDeckName, setNewDeckName] = useState('');
+  const [isCreatingTopic, setIsCreatingTopic] = useState(false);
+  const [newTopicName, setNewTopicName] = useState('');
 
-  // Paste & File shared raw text
   const [rawText, setRawText] = useState('');
   const [fileName, setFileName] = useState('');
   const [isParsingFile, setIsParsingFile] = useState(false);
@@ -54,6 +70,7 @@ export default function ImportModal({
 
   // Single entry state
   const [singleWord, setSingleWord] = useState('');
+  const [singleEntryType, setSingleEntryType] = useState<'AUTO' | EntryType>('AUTO');
   const [singlePos, setSinglePos] = useState('');
   const [singleCefr, setSingleCefr] = useState<CefrLevel>('UNKNOWN');
   const [singleIpa, setSingleIpa] = useState('');
@@ -64,7 +81,6 @@ export default function ImportModal({
   const [singleLink, setSingleLink] = useState('');
   const [isSingleLookingUp, setIsSingleLookingUp] = useState(false);
 
-  // Import execution state
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState('');
   const [progressText, setProgressText] = useState('');
@@ -76,15 +92,13 @@ export default function ImportModal({
     [parsedEntries]
   );
 
-  const ensureDeckId = (): string => {
-    if (isCreatingDeck && newDeckName.trim()) {
-      const created = onCreateDeck(newDeckName.trim());
+  const resolveForcedTopicId = (): string | null => {
+    if (isCreatingTopic && newTopicName.trim()) {
+      const created = onCreateTopic(newTopicName.trim());
       return created.id;
     }
-    if (targetDeckId) return targetDeckId;
-    if (decks[0]) return decks[0].id;
-    const fallback = onCreateDeck('Từ vựng của tôi');
-    return fallback.id;
+    if (targetTopicId === 'AUTO') return null;
+    return targetTopicId;
   };
 
   const handleFileUpload = async (file: File) => {
@@ -100,11 +114,11 @@ export default function ImportModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Không thể đọc tệp');
+        throw new Error(data?.error || 'Could not read file');
       }
       setRawText(data.rawText || '');
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Lỗi đọc tệp tải lên.');
+      setFileError(err instanceof Error ? err.message : 'File upload error.');
     } finally {
       setIsParsingFile(false);
     }
@@ -122,10 +136,13 @@ export default function ImportModal({
           entries: [{ word: singleWord.trim(), isComplete: false }],
         }),
       });
-      if (!res.ok) throw new Error('Tra cứu thất bại');
+      if (!res.ok) throw new Error('Lookup failed');
       const data = (await res.json()) as LookupResponse;
       const item = data.entries?.[0];
       if (item) {
+        if (singleEntryType === 'AUTO' && item.entryType) {
+          setSingleEntryType(item.entryType);
+        }
         setSinglePos((prev) => prev || item.partOfSpeech || '');
         setSingleCefr((prev) => (prev !== 'UNKNOWN' ? prev : item.cefr || 'UNKNOWN'));
         setSingleIpa((prev) => prev || item.ipa || '');
@@ -136,32 +153,60 @@ export default function ImportModal({
         setSingleLink((prev) => prev || item.cambridgeUrl || buildCambridgeUrl(singleWord));
       }
     } catch {
-      setImportError('Không thể tra Cambridge lúc này. Bạn có thể tự nhập các trường còn lại.');
+      setImportError(
+        lang === 'en'
+          ? 'Could not look up right now. You can fill in the fields manually.'
+          : 'Không thể tra cứu lúc này. Bạn có thể tự nhập các trường còn lại.'
+      );
     } finally {
       setIsSingleLookingUp(false);
     }
   };
 
-  const buildFlashcard = (entry: ParsedEntry, deckId: string, idx: number, now: number): Flashcard => ({
-    id: `card-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-    deckId,
-    word: entry.word.trim(),
-    partOfSpeech: entry.partOfSpeech || '',
-    ipa: entry.ipa || '',
-    audioUrl: entry.audioUrl || '',
-    cefr: entry.cefr || 'UNKNOWN',
-    englishMeaning: entry.englishMeaning || '',
-    example: entry.example || '',
-    vietnameseMeaning: entry.vietnameseMeaning || '',
-    cambridgeUrl: entry.cambridgeUrl || buildCambridgeUrl(entry.word),
-    rating: null,
-    intervalDays: 0,
-    easeFactor: 2.5,
-    repetitions: 0,
-    nextReviewAt: now,
-    createdAt: now,
-    updatedAt: now,
-  });
+  const buildFlashcard = (
+    entry: ParsedEntry,
+    forcedTopicId: string | null,
+    idx: number,
+    now: number
+  ): Flashcard => {
+    const entryType =
+      entry.entryType || detectEntryType(entry.word, entry.partOfSpeech, entry.englishMeaning);
+    const topicId =
+      forcedTopicId ||
+      entry.topicId ||
+      classifyTopic({
+        word: entry.word,
+        englishMeaning: entry.englishMeaning,
+        vietnameseMeaning: entry.vietnameseMeaning,
+        example: entry.example,
+        partOfSpeech: entry.partOfSpeech,
+        entryType,
+      }) ||
+      DEFAULT_TOPIC_ID;
+
+    return {
+      id: `card-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      deckId: DEFAULT_DECK_ID,
+      topicId,
+      entryType,
+      word: entry.word.trim(),
+      partOfSpeech: entry.partOfSpeech || '',
+      ipa: entry.ipa || '',
+      audioUrl: entry.audioUrl || '',
+      cefr: entry.cefr || 'UNKNOWN',
+      englishMeaning: entry.englishMeaning || '',
+      example: entry.example || '',
+      vietnameseMeaning: entry.vietnameseMeaning || '',
+      cambridgeUrl: entry.cambridgeUrl || buildCambridgeUrl(entry.word),
+      rating: null,
+      intervalDays: 0,
+      easeFactor: 2.5,
+      repetitions: 0,
+      nextReviewAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
 
   const handleConfirmBatchImport = async () => {
     if (parsedEntries.length === 0) return;
@@ -169,14 +214,16 @@ export default function ImportModal({
     setImportError('');
 
     try {
-      const deckId = ensureDeckId();
+      const forcedTopicId = resolveForcedTopicId();
       const BATCH_SIZE = 16;
       const enrichedAll: ParsedEntry[] = [];
 
       for (let i = 0; i < parsedEntries.length; i += BATCH_SIZE) {
         const chunk = parsedEntries.slice(i, i + BATCH_SIZE);
         setProgressText(
-          `Đang tra Cambridge & bổ sung nghĩa (${Math.min(i + chunk.length, parsedEntries.length)}/${parsedEntries.length} từ)...`
+          lang === 'en'
+            ? `Looking up definitions & classifying topics (${Math.min(i + chunk.length, parsedEntries.length)}/${parsedEntries.length})...`
+            : `Đang tra cứu & phân loại chủ đề (${Math.min(i + chunk.length, parsedEntries.length)}/${parsedEntries.length} mục)...`
         );
         const res = await fetch('/api/lookup', {
           method: 'POST',
@@ -184,18 +231,20 @@ export default function ImportModal({
           body: JSON.stringify({ entries: chunk }),
         });
         if (!res.ok) {
-          throw new Error('Lỗi khi tra cứu từ vựng trên server');
+          throw new Error('Server lookup failed');
         }
         const data = (await res.json()) as LookupResponse;
         enrichedAll.push(...(data.entries || chunk));
       }
 
       const now = Date.now();
-      const newCards = enrichedAll.map((entry, idx) => buildFlashcard(entry, deckId, idx, now));
-      onImportCards(newCards, deckId);
+      const newCards = enrichedAll.map((entry, idx) =>
+        buildFlashcard(entry, forcedTopicId, idx, now)
+      );
+      onImportCards(newCards, forcedTopicId || 'ALL');
       onClose();
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Có lỗi xảy ra khi nhập từ.');
+      setImportError(err instanceof Error ? err.message : 'Import error.');
     } finally {
       setIsImporting(false);
       setProgressText('');
@@ -209,9 +258,15 @@ export default function ImportModal({
     setImportError('');
 
     try {
-      const deckId = ensureDeckId();
+      const forcedTopicId = resolveForcedTopicId();
+      const chosenType =
+        singleEntryType === 'AUTO'
+          ? detectEntryType(singleWord.trim(), singlePos.trim(), singleEn.trim())
+          : singleEntryType;
+
       const entry: ParsedEntry = {
         word: singleWord.trim(),
+        entryType: chosenType,
         partOfSpeech: singlePos.trim(),
         cefr: singleCefr,
         ipa: singleIpa.trim(),
@@ -225,7 +280,11 @@ export default function ImportModal({
 
       let finalEntry = entry;
       if (!entry.isComplete) {
-        setProgressText('Đang tự động bổ sung thông tin còn thiếu từ Cambridge...');
+        setProgressText(
+          lang === 'en'
+            ? 'Auto-filling missing fields & classifying topic...'
+            : 'Đang tự động bổ sung nghĩa & phân loại chủ đề...'
+        );
         const res = await fetch('/api/lookup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -239,11 +298,11 @@ export default function ImportModal({
         }
       }
 
-      const card = buildFlashcard(finalEntry, deckId, 0, Date.now());
-      onImportCards([card], deckId);
+      const card = buildFlashcard(finalEntry, forcedTopicId, 0, Date.now());
+      onImportCards([card], forcedTopicId || card.topicId);
       onClose();
     } catch {
-      setImportError('Không thể lưu thẻ mới.');
+      setImportError(lang === 'en' ? 'Could not save card.' : 'Không thể lưu thẻ mới.');
     } finally {
       setIsImporting(false);
       setProgressText('');
@@ -256,12 +315,8 @@ export default function ImportModal({
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100 dark:border-stone-800">
           <div>
-            <h3 className="text-lg font-bold text-stone-900 dark:text-stone-50">
-              Nhập từ vựng thông minh
-            </h3>
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              Tự động tách cú pháp — từ nào đủ nghĩa sẽ giữ nguyên, từ thiếu sẽ tự tra Cambridge & dịch Việt.
-            </p>
+            <h3 className="text-lg font-bold text-stone-900 dark:text-stone-50">{t.importTitle}</h3>
+            <p className="text-xs text-stone-500 dark:text-stone-400">{t.importSub}</p>
           </div>
           <button
             type="button"
@@ -272,7 +327,7 @@ export default function ImportModal({
           </button>
         </div>
 
-        {/* Mode Tabs + Deck Selector */}
+        {/* Mode Tabs + Topic Assignment Selector */}
         <div className="px-6 pt-4 pb-3 border-b border-stone-100 dark:border-stone-800 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-stone-50/70 dark:bg-stone-900/40">
           <div className="flex items-center gap-1 bg-stone-200/70 dark:bg-stone-800 p-1 rounded-xl self-start">
             <button
@@ -285,7 +340,7 @@ export default function ImportModal({
               }`}
             >
               <ClipboardPaste className="w-3.5 h-3.5" />
-              <span>Dán danh sách</span>
+              <span>{t.tabPaste}</span>
             </button>
             <button
               type="button"
@@ -297,7 +352,7 @@ export default function ImportModal({
               }`}
             >
               <FileUp className="w-3.5 h-3.5" />
-              <span>Tải file (.docx/.txt)</span>
+              <span>{t.tabFile}</span>
             </button>
             <button
               type="button"
@@ -309,48 +364,49 @@ export default function ImportModal({
               }`}
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>Nhập từng từ</span>
+              <span>{t.tabSingle}</span>
             </button>
           </div>
 
           <div className="flex items-center gap-2">
-            {isCreatingDeck ? (
+            {isCreatingTopic ? (
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
-                  value={newDeckName}
-                  onChange={(e) => setNewDeckName(e.target.value)}
-                  placeholder="Tên bộ thẻ mới..."
+                  value={newTopicName}
+                  onChange={(e) => setNewTopicName(e.target.value)}
+                  placeholder={t.newTopicPlaceholder}
                   className="px-3 py-1.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-stone-900 text-xs font-medium focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
-                    setIsCreatingDeck(false);
-                    setNewDeckName('');
+                    setIsCreatingTopic(false);
+                    setNewTopicName('');
                   }}
                   className="text-xs text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 px-2 py-1"
                 >
-                  Huỷ
+                  {t.closeBtn}
                 </button>
               </div>
             ) : (
               <>
                 <select
-                  value={targetDeckId}
-                  onChange={(e) => setTargetDeckId(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-semibold text-stone-800 dark:text-stone-200"
+                  value={targetTopicId}
+                  onChange={(e) => setTargetTopicId(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs font-semibold text-stone-800 dark:text-stone-200 max-w-[210px]"
                 >
-                  {decks.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      Vào bộ: {d.name}
+                  <option value="AUTO">{t.autoTopicOption}</option>
+                  {topics.map((tp) => (
+                    <option key={tp.id} value={tp.id}>
+                      {getTopicName(tp, lang)}
                     </option>
                   ))}
                 </select>
                 <button
                   type="button"
-                  onClick={() => setIsCreatingDeck(true)}
-                  title="Tạo bộ thẻ mới"
+                  onClick={() => setIsCreatingTopic(true)}
+                  title={t.createTopicBtn}
                   className="p-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-600 hover:text-indigo-600 dark:text-stone-300"
                 >
                   <FolderPlus className="w-4 h-4" />
@@ -371,10 +427,11 @@ export default function ImportModal({
                   <FileUp className="w-7 h-7 text-indigo-600 dark:text-indigo-400 mb-2" />
                 )}
                 <span className="text-sm font-semibold text-stone-800 dark:text-stone-100">
-                  {fileName ? `Đã chọn: ${fileName}` : 'Chọn hoặc kéo thả file .docx, .txt, .md, .csv'}
-                </span>
-                <span className="text-xs text-stone-500 dark:text-stone-400 mt-1">
-                  Hệ thống sẽ trích xuất và chuẩn hoá cú pháp tự động bên dưới
+                  {fileName
+                    ? fileName
+                    : lang === 'en'
+                      ? 'Drop or pick a .docx, .txt, .md, or .csv file'
+                      : 'Chọn hoặc kéo thả file .docx, .txt, .md, .csv'}
                 </span>
                 <input
                   type="file"
@@ -401,9 +458,9 @@ export default function ImportModal({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-stone-600 dark:text-stone-300">
-                    {activeTab === 'paste'
-                      ? 'Dán danh sách từ vựng (mỗi dòng 1 từ hoặc theo mẫu word | EN | VI | ví dụ | link)'
-                      : 'Nội dung trích xuất từ file (có thể chỉnh sửa trước khi nhập)'}
+                    {lang === 'en'
+                      ? 'Paste words, phrasal verbs, idioms, or phrases (one per line or delimited)'
+                      : 'Dán danh sách từ đơn, phrasal verb, idiom hoặc phrase (mỗi dòng 1 mục)'}
                   </label>
                   {activeTab === 'paste' && (
                     <button
@@ -411,7 +468,7 @@ export default function ImportModal({
                       onClick={() => setRawText(SAMPLE_PASTE)}
                       className="text-xs font-semibold text-indigo-600 hover:text-indigo-500 dark:text-indigo-400"
                     >
-                      Dán ví dụ mẫu
+                      {t.pasteSampleBtn}
                     </button>
                   )}
                 </div>
@@ -420,49 +477,59 @@ export default function ImportModal({
                   rows={6}
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
-                  placeholder={`Hỗ trợ đa định dạng:\n• resilient\n• pragmatic | Practical and sensible | thực tế | We need a pragmatic plan. | https://dictionary.cambridge.org/...\n• ephemeral - phù du, ngắn ngủi\n• Hoặc khối nhãn Word: / EN: / VI: / Ex: / Link:`}
+                  placeholder={`resilient\ncarry out\nbreak the ice\nin the long run\npragmatic | Practical and sensible | thực tế | We need a pragmatic plan.`}
                   className="w-full rounded-2xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 p-3.5 text-sm text-stone-900 dark:text-stone-100 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
-              {/* Live Parsed Preview */}
               {parsedEntries.length > 0 && (
                 <div className="rounded-2xl border border-stone-200 dark:border-stone-800 overflow-hidden">
                   <div className="px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900/80 flex items-center justify-between text-xs font-semibold text-stone-700 dark:text-stone-300">
-                    <span>Đã nhận diện {parsedEntries.length} từ vựng</span>
                     <span>
-                      {completeCount} đủ thông tin • {parsedEntries.length - completeCount} sẽ tự tra Cambridge
+                      {lang === 'en'
+                        ? `Detected ${parsedEntries.length} items`
+                        : `Đã nhận diện ${parsedEntries.length} mục`}
+                    </span>
+                    <span>
+                      {completeCount} {lang === 'en' ? 'complete' : 'đủ nghĩa'} •{' '}
+                      {parsedEntries.length - completeCount}{' '}
+                      {lang === 'en' ? 'auto-lookup' : 'tự tra cứu'}
                     </span>
                   </div>
                   <div className="max-h-48 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800">
-                    {parsedEntries.map((item, idx) => (
-                      <div
-                        key={`${item.word}-${idx}`}
-                        className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs bg-white dark:bg-[#181b22]"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-bold text-stone-900 dark:text-stone-100">
-                            {item.word}
-                          </span>
-                          {(item.vietnameseMeaning || item.englishMeaning) && (
-                            <span className="ml-2 text-stone-500 dark:text-stone-400 truncate">
-                              — {item.vietnameseMeaning || item.englishMeaning}
+                    {parsedEntries.map((item, idx) => {
+                      const et = item.entryType || 'word';
+                      return (
+                        <div
+                          key={`${item.word}-${idx}`}
+                          className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs bg-white dark:bg-[#181b22]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-stone-900 dark:text-stone-100 truncate">
+                              {item.word}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${getEntryTypeBadgeClasses(
+                                et
+                              )}`}
+                            >
+                              {t.entryTypes[et]}
+                            </span>
+                          </div>
+                          {item.isComplete ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold shrink-0">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {lang === 'en' ? 'Complete' : 'Đủ thông tin'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold shrink-0">
+                              <Sparkles className="w-3 h-3" />
+                              {lang === 'en' ? 'Auto lookup' : 'Tự tra cứu'}
                             </span>
                           )}
                         </div>
-                        {item.isComplete ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold shrink-0">
-                            <CheckCircle2 className="w-3 h-3" />
-                            Đủ thông tin
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold shrink-0">
-                            <Sparkles className="w-3 h-3" />
-                            Tự tra Cambridge
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -474,14 +541,14 @@ export default function ImportModal({
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="flex-1">
                   <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
-                    Từ vựng *
+                    {lang === 'en' ? 'Word / Idiom / Phrasal Verb / Phrase *' : 'Từ / Idiom / Phrasal Verb / Phrase *'}
                   </label>
                   <input
                     type="text"
                     required
                     value={singleWord}
                     onChange={(e) => setSingleWord(e.target.value)}
-                    placeholder="Ví dụ: ubiquitous"
+                    placeholder="e.g. ubiquitous, carry out, break the ice..."
                     className="w-full px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                   />
                 </div>
@@ -497,21 +564,37 @@ export default function ImportModal({
                     ) : (
                       <Sparkles className="w-4 h-4" />
                     )}
-                    <span>Tra nhanh Cambridge</span>
+                    <span>{lang === 'en' ? 'Quick Lookup' : 'Tra nhanh'}</span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
-                    Loại từ
+                    {lang === 'en' ? 'Type' : 'Phân loại'}
+                  </label>
+                  <select
+                    value={singleEntryType}
+                    onChange={(e) => setSingleEntryType(e.target.value as 'AUTO' | EntryType)}
+                    className="w-full px-2.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-semibold"
+                  >
+                    <option value="AUTO">{lang === 'en' ? 'Auto' : 'Tự nhận diện'}</option>
+                    <option value="word">{t.entryTypes.word}</option>
+                    <option value="phrasal_verb">{t.entryTypes.phrasal_verb}</option>
+                    <option value="idiom">{t.entryTypes.idiom}</option>
+                    <option value="phrase">{t.entryTypes.phrase}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
+                    {lang === 'en' ? 'POS' : 'Loại từ'}
                   </label>
                   <input
                     type="text"
                     value={singlePos}
                     onChange={(e) => setSinglePos(e.target.value)}
-                    placeholder="adjective"
+                    placeholder="adj, idiom..."
                     className="w-full px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                   />
                 </div>
@@ -522,7 +605,7 @@ export default function ImportModal({
                   <select
                     value={singleCefr}
                     onChange={(e) => setSingleCefr(e.target.value as CefrLevel)}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+                    className="w-full px-2.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                   >
                     {(['UNKNOWN', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'C2+'] as CefrLevel[]).map(
                       (lvl) => (
@@ -541,7 +624,7 @@ export default function ImportModal({
                     type="text"
                     value={singleIpa}
                     onChange={(e) => setSingleIpa(e.target.value)}
-                    placeholder="/juːˈbɪk.wɪ.təs/"
+                    placeholder="/.../"
                     className="w-full px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm font-mono"
                   />
                 </div>
@@ -549,7 +632,7 @@ export default function ImportModal({
 
               <div>
                 <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
-                  Nghĩa tiếng Việt (để trống nếu muốn tự dịch)
+                  {t.viMeaning}
                 </label>
                 <input
                   type="text"
@@ -561,7 +644,7 @@ export default function ImportModal({
 
               <div>
                 <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
-                  Nghĩa tiếng Anh (để trống nếu muốn tự tra Cambridge)
+                  {t.enMeaning}
                 </label>
                 <textarea
                   rows={2}
@@ -573,25 +656,12 @@ export default function ImportModal({
 
               <div>
                 <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
-                  Ví dụ áp dụng
+                  {t.exampleLabel}
                 </label>
                 <textarea
                   rows={2}
                   value={singleExample}
                   onChange={(e) => setSingleExample(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-600 dark:text-stone-300 mb-1">
-                  Link Cambridge Dictionary
-                </label>
-                <input
-                  type="url"
-                  value={singleLink}
-                  onChange={(e) => setSingleLink(e.target.value)}
-                  placeholder="Tự động tạo nếu để trống"
                   className="w-full px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                 />
               </div>
@@ -620,7 +690,7 @@ export default function ImportModal({
             disabled={isImporting}
             className="px-4 py-2 rounded-xl text-sm font-medium text-stone-600 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800"
           >
-            Đóng
+            {t.closeBtn}
           </button>
 
           {activeTab === 'single' ? (
@@ -631,7 +701,7 @@ export default function ImportModal({
               className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-sm font-semibold shadow-sm disabled:opacity-50"
             >
               {isImporting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Lưu vào bộ thẻ</span>
+              <span>{t.saveCardBtn}</span>
             </button>
           ) : (
             <button
@@ -646,7 +716,7 @@ export default function ImportModal({
                 <Sparkles className="w-4 h-4" />
               )}
               <span>
-                Nhập {parsedEntries.length > 0 ? `${parsedEntries.length} từ` : ''} & Tự tra cứu
+                {t.importSubmit} {parsedEntries.length > 0 ? `(${parsedEntries.length})` : ''}
               </span>
             </button>
           )}

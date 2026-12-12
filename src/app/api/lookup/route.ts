@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { lookupExplicitCefr, resolveCefrLevel } from '@/lib/cefrLookup';
+import { classifyTopic, detectEntryType } from '@/lib/classifier';
 import { buildCambridgeUrl, isEntryComplete } from '@/lib/parser';
-import { CefrLevel, ParsedEntry } from '@/lib/types';
+import { CefrLevel, EntryType, ParsedEntry } from '@/lib/types';
 
 function cleanText(text: string): string {
   return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -14,6 +15,19 @@ function formatIpa(raw: string): string {
     return trimmed;
   }
   return `/${trimmed}/`;
+}
+
+function entryTypeToDefaultPos(type: EntryType): string {
+  switch (type) {
+    case 'phrasal_verb':
+      return 'phrasal verb';
+    case 'idiom':
+      return 'idiom';
+    case 'phrase':
+      return 'phrase';
+    default:
+      return '';
+  }
 }
 
 async function fetchFreeDictionaryApi(word: string): Promise<Partial<ParsedEntry>> {
@@ -51,7 +65,6 @@ async function fetchFreeDictionaryApi(word: string): Promise<Partial<ParsedEntry
     let bestDef = '';
     let bestExample = '';
 
-    // Scan all meanings/definitions, preferring one that includes an example sentence
     for (const entryObj of data) {
       if (!Array.isArray(entryObj?.meanings)) continue;
       for (const m of entryObj.meanings) {
@@ -92,11 +105,13 @@ async function fetchFreeDictionaryApi(word: string): Promise<Partial<ParsedEntry
 
 async function fetchWiktionaryFallback(word: string): Promise<Partial<ParsedEntry>> {
   try {
+    // Wiktionary REST API uses underscores for multi-word idioms, phrases & phrasal verbs
+    const wiktionaryKey = word.trim().toLowerCase().replace(/\s+/g, '_');
     const res = await fetch(
-      `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word.trim().toLowerCase())}`,
+      `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(wiktionaryKey)}`,
       {
         headers: {
-          'User-Agent': 'AnkiNLM-Flashcard/1.0 (https://localhost)',
+          'User-Agent': 'AnkiNLM-Flashcard/1.0 (https://anki-nlm-pro.vercel.app)',
           Accept: 'application/json',
         },
         signal: AbortSignal.timeout(6000),
@@ -155,6 +170,8 @@ async function fetchWiktionaryFallback(word: string): Promise<Partial<ParsedEntr
 async function fetchDatamuseFrequency(word: string): Promise<number | undefined> {
   try {
     const cleanWord = word.trim().toLowerCase();
+    // Multi-word idioms/phrases usually don't have single-token frequency entries
+    if (cleanWord.includes(' ')) return undefined;
     const res = await fetch(
       `https://api.datamuse.com/words?sp=${encodeURIComponent(cleanWord)}&md=f&max=1`,
       {
@@ -183,7 +200,6 @@ async function fetchDatamuseFrequency(word: string): Promise<number | undefined>
 }
 
 async function fetchVietnameseMeaning(word: string): Promise<string | undefined> {
-  // 1. Google Translate public GTX endpoint
   try {
     const res = await fetch(
       `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=vi&dt=t&q=${encodeURIComponent(word)}`,
@@ -208,7 +224,6 @@ async function fetchVietnameseMeaning(word: string): Promise<string | undefined>
     // fall through to MyMemory fallback
   }
 
-  // 2. MyMemory fallback
   try {
     const res = await fetch(
       `https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en|vi`,
@@ -236,42 +251,88 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
 
   // Smart skip: if all 4 required fields are already supplied, skip remote lookup
   if (isEntryComplete({ ...entry, cambridgeUrl })) {
+    const entryType =
+      entry.entryType || detectEntryType(entry.word, entry.partOfSpeech, entry.englishMeaning);
+    const topicId =
+      entry.topicId ||
+      classifyTopic({
+        word: entry.word,
+        englishMeaning: entry.englishMeaning,
+        vietnameseMeaning: entry.vietnameseMeaning,
+        example: entry.example,
+        partOfSpeech: entry.partOfSpeech,
+        entryType,
+      });
+
     return {
       ...entry,
+      entryType,
+      topicId,
       cambridgeUrl,
       isComplete: true,
     };
   }
 
-  const explicitCefr = entry.cefr && entry.cefr !== 'UNKNOWN' ? entry.cefr : lookupExplicitCefr(entry.word);
+  const isMultiWord = entry.word.trim().includes(' ');
+  const explicitCefr =
+    entry.cefr && entry.cefr !== 'UNKNOWN' ? entry.cefr : lookupExplicitCefr(entry.word);
 
-  const [freeDictData, viMeaning, freq] = await Promise.all([
-    fetchFreeDictionaryApi(entry.word),
+  // For multi-word idioms/phrases/phrasal verbs, Wiktionary is the richest primary source
+  const [freeDictData, wiktionaryFirst, viMeaning, freq] = await Promise.all([
+    isMultiWord ? Promise.resolve<Partial<ParsedEntry>>({}) : fetchFreeDictionaryApi(entry.word),
+    isMultiWord ? fetchWiktionaryFallback(entry.word) : Promise.resolve<Partial<ParsedEntry>>({}),
     entry.vietnameseMeaning ? Promise.resolve(entry.vietnameseMeaning) : fetchVietnameseMeaning(entry.word),
-    explicitCefr ? Promise.resolve(undefined) : fetchDatamuseFrequency(entry.word),
+    explicitCefr || isMultiWord ? Promise.resolve(undefined) : fetchDatamuseFrequency(entry.word),
   ]);
 
-  let wiktionaryData: Partial<ParsedEntry> = {};
-  const needsSecondary =
-    !(entry.englishMeaning || freeDictData.englishMeaning) ||
-    !(entry.example || freeDictData.example);
-
-  if (needsSecondary) {
-    wiktionaryData = await fetchWiktionaryFallback(entry.word);
+  let wiktionaryData = wiktionaryFirst;
+  if (!isMultiWord) {
+    const needsSecondary =
+      !(entry.englishMeaning || freeDictData.englishMeaning) ||
+      !(entry.example || freeDictData.example);
+    if (needsSecondary) {
+      wiktionaryData = await fetchWiktionaryFallback(entry.word);
+    }
   }
 
-  const resolvedCefr: CefrLevel = explicitCefr || resolveCefrLevel(entry.word, freq);
+  const combinedPos =
+    entry.partOfSpeech || freeDictData.partOfSpeech || wiktionaryData.partOfSpeech || '';
+  const combinedEn =
+    entry.englishMeaning || freeDictData.englishMeaning || wiktionaryData.englishMeaning || '';
+  const combinedEx =
+    entry.example || freeDictData.example || wiktionaryData.example || '';
+  const combinedVi = entry.vietnameseMeaning || viMeaning || '';
+
+  const entryType = entry.entryType || detectEntryType(entry.word, combinedPos, combinedEn);
+  const resolvedPos = combinedPos || entryTypeToDefaultPos(entryType);
+
+  let resolvedCefr: CefrLevel = explicitCefr || resolveCefrLevel(entry.word, freq);
+  if (resolvedCefr === 'UNKNOWN' && isMultiWord) {
+    resolvedCefr = entryType === 'idiom' ? 'C1' : 'B2';
+  }
+
+  const topicId =
+    entry.topicId ||
+    classifyTopic({
+      word: entry.word,
+      englishMeaning: combinedEn,
+      vietnameseMeaning: combinedVi,
+      example: combinedEx,
+      partOfSpeech: resolvedPos,
+      entryType,
+    });
 
   const merged: ParsedEntry = {
     word: entry.word.trim(),
-    partOfSpeech: entry.partOfSpeech || freeDictData.partOfSpeech || wiktionaryData.partOfSpeech || '',
+    partOfSpeech: resolvedPos,
+    entryType,
+    topicId,
     ipa: entry.ipa || freeDictData.ipa || '',
     audioUrl: entry.audioUrl || freeDictData.audioUrl || '',
     cefr: resolvedCefr,
-    englishMeaning:
-      entry.englishMeaning || freeDictData.englishMeaning || wiktionaryData.englishMeaning || '',
-    example: entry.example || freeDictData.example || wiktionaryData.example || '',
-    vietnameseMeaning: entry.vietnameseMeaning || viMeaning || '',
+    englishMeaning: combinedEn,
+    example: combinedEx,
+    vietnameseMeaning: combinedVi,
     cambridgeUrl,
     isComplete: false,
   };

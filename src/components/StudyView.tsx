@@ -7,133 +7,243 @@ import {
   RotateCcw,
   Plus,
   Layers,
-  Clock,
   Keyboard,
+  TrendingUp,
+  ArrowRight,
+  Tag,
+  Repeat,
 } from 'lucide-react';
-import { Deck, Flashcard, RatingLevel } from '@/lib/types';
 import {
-  formatIntervalLabel,
-  getSuggestedRating,
-} from '@/lib/srs';
+  AppLanguage,
+  DailyStudyLog,
+  EntryType,
+  Flashcard,
+  RatingLevel,
+  Topic,
+  TurnBonusOption,
+} from '@/lib/types';
+import { formatIntervalLabel, getCefrBadgeClasses, getSuggestedRating } from '@/lib/srs';
+import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
+import { getTopicName } from '@/lib/topics';
 import Flashcard3D, { playWordAudio } from './Flashcard3D';
+import DailyProgressBoard from './DailyProgressBoard';
 
 interface StudyViewProps {
-  decks: Deck[];
+  topics: Topic[];
   cards: Flashcard[];
-  selectedDeckId: string;
-  onSelectDeck: (deckId: string) => void;
+  dailyLogs: Record<string, DailyStudyLog>;
+  lang: AppLanguage;
+  selectedTopicId: string;
+  onSelectTopic: (topicId: string) => void;
   onRateCard: (cardId: string, rating: RatingLevel) => void;
   onEditCard: (card: Flashcard) => void;
   onOpenImport: () => void;
   isModalOpen: boolean;
 }
 
-type StudyMode = 'due' | 'all';
+const TURN_BONUS_OPTIONS: TurnBonusOption[] = [0, 10, 20, 30, 40, 50];
+
+interface CardSessionRecord {
+  cardId: string;
+  word: string;
+  entryType: EntryType;
+  cefr: Flashcard['cefr'];
+  previousRating: RatingLevel | null;
+  ratings: RatingLevel[];
+}
+
+function ratingScore(r: RatingLevel | null): number {
+  if (r === 'mastered') return 3;
+  if (r === 'somewhat') return 2;
+  if (r === 'unlearned') return 1;
+  return 0;
+}
+
+function pickNextWeightedCardId(
+  pool: Flashcard[],
+  history: Record<string, CardSessionRecord>,
+  lastCardId: string
+): string | null {
+  if (pool.length === 0) return null;
+  if (pool.length === 1) return pool[0].id;
+
+  const candidates = pool.filter((c) => c.id !== lastCardId);
+  const weighted: { id: string; weight: number }[] = candidates.map((c) => {
+    const rec = history[c.id];
+    const latestRating = rec?.ratings[rec.ratings.length - 1] ?? c.rating;
+    let weight = 2;
+    if (latestRating === 'unlearned') weight = 6;
+    else if (latestRating === 'somewhat') weight = 3;
+    else if (latestRating === 'mastered') weight = 1;
+    return { id: c.id, weight };
+  });
+
+  const totalWeight = weighted.reduce((sum, w) => sum + w.weight, 0);
+  let rand = Math.random() * totalWeight;
+  for (const item of weighted) {
+    rand -= item.weight;
+    if (rand <= 0) return item.id;
+  }
+  return candidates[0].id;
+}
 
 export default function StudyView({
-  decks,
+  topics,
   cards,
-  selectedDeckId,
-  onSelectDeck,
+  dailyLogs,
+  lang,
+  selectedTopicId,
+  onSelectTopic,
   onRateCard,
   onEditCard,
   onOpenImport,
   isModalOpen,
 }: StudyViewProps) {
-  const [studyMode, setStudyMode] = useState<StudyMode>('due');
+  const t = UI_TEXT[lang];
+
+  const [entryTypeFilter, setEntryTypeFilter] = useState<'ALL' | EntryType>('ALL');
+  const [turnBonus, setTurnBonus] = useState<TurnBonusOption>(0);
+
   const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [completedTurns, setCompletedTurns] = useState(0);
+  const [targetTurns, setTargetTurns] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [sessionComplete, setSessionComplete] = useState(false);
+
+  const [sessionHistory, setSessionHistory] = useState<Record<string, CardSessionRecord>>({});
   const [sessionStats, setSessionStats] = useState({
     unlearned: 0,
     somewhat: 0,
     mastered: 0,
   });
-  const [initialQueueLength, setInitialQueueLength] = useState(0);
 
-  const deckCards = useMemo(() => {
-    if (selectedDeckId === 'ALL') return cards;
-    return cards.filter((c) => c.deckId === selectedDeckId);
-  }, [cards, selectedDeckId]);
-
-  const dueCount = useMemo(() => {
-    const now = Date.now();
-    return deckCards.filter((c) => c.nextReviewAt <= now).length;
-  }, [deckCards]);
+  const scopeCards = useMemo(() => {
+    return cards.filter((c) => {
+      if (selectedTopicId !== 'ALL' && c.topicId !== selectedTopicId) return false;
+      if (entryTypeFilter !== 'ALL' && c.entryType !== entryTypeFilter) return false;
+      return true;
+    });
+  }, [cards, selectedTopicId, entryTypeFilter]);
 
   const startNewSession = useCallback(
-    (mode: StudyMode = studyMode) => {
-      const now = Date.now();
-      const targetCards =
-        mode === 'due'
-          ? deckCards.filter((c) => c.nextReviewAt <= now)
-          : deckCards;
-
-      // Sort due cards so unlearned / older due cards appear first
-      const sorted = [...targetCards].sort((a, b) => a.nextReviewAt - b.nextReviewAt);
+    (bonus: TurnBonusOption = turnBonus) => {
+      const sorted = [...scopeCards].sort((a, b) => ratingScore(a.rating) - ratingScore(b.rating));
       const ids = sorted.map((c) => c.id);
+      const total = ids.length > 0 ? ids.length + bonus : 0;
 
       setQueueIds(ids);
-      setInitialQueueLength(ids.length);
+      setCompletedTurns(0);
+      setTargetTurns(total);
       setIsFlipped(false);
+      setSessionComplete(false);
+      setSessionHistory({});
       setSessionStats({ unlearned: 0, somewhat: 0, mastered: 0 });
     },
-    [deckCards, studyMode]
+    [scopeCards, turnBonus]
   );
 
-  // Rebuild session when deck or studyMode changes
+  // Rebuild session whenever topic, entryType filter, or turnBonus changes
   useEffect(() => {
-    startNewSession(studyMode);
+    startNewSession(turnBonus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDeckId, studyMode]);
+  }, [selectedTopicId, entryTypeFilter, turnBonus]);
 
-  // Keep queue in sync if cards were added or deleted externally
+  // Sync queue if cards were added or removed externally while session hasn't started
   useEffect(() => {
-    const existingIdSet = new Set(deckCards.map((c) => c.id));
+    const idSet = new Set(scopeCards.map((c) => c.id));
     setQueueIds((prev) => {
-      const filtered = prev.filter((id) => existingIdSet.has(id));
-      // If queue was empty before and new cards arrived in deck, seed them
-      if (prev.length === 0 && deckCards.length > 0 && sessionStats.unlearned + sessionStats.somewhat + sessionStats.mastered === 0) {
-        const now = Date.now();
-        const eligible = studyMode === 'due' ? deckCards.filter((c) => c.nextReviewAt <= now) : deckCards;
-        return eligible.map((c) => c.id);
+      const filtered = prev.filter((id) => idSet.has(id));
+      if (filtered.length === 0 && scopeCards.length > 0 && completedTurns === 0 && !sessionComplete) {
+        setTargetTurns(scopeCards.length + turnBonus);
+        return scopeCards.map((c) => c.id);
       }
       return filtered;
     });
-  }, [deckCards, studyMode, sessionStats]);
+  }, [scopeCards, completedTurns, sessionComplete, turnBonus]);
 
   const currentCardId = queueIds[0];
   const currentCard = useMemo(
-    () => cards.find((c) => c.id === currentCardId) || null,
-    [cards, currentCardId]
+    () => (!sessionComplete ? cards.find((c) => c.id === currentCardId) || null : null),
+    [cards, currentCardId, sessionComplete]
   );
 
   const handleRate = useCallback(
     (rating: RatingLevel) => {
-      if (!currentCard) return;
+      if (!currentCard || sessionComplete) return;
 
       onRateCard(currentCard.id, rating);
+
+      const nextHistory: Record<string, CardSessionRecord> = {
+        ...sessionHistory,
+        [currentCard.id]: sessionHistory[currentCard.id]
+          ? {
+              ...sessionHistory[currentCard.id],
+              ratings: [...sessionHistory[currentCard.id].ratings, rating],
+            }
+          : {
+              cardId: currentCard.id,
+              word: currentCard.word,
+              entryType: currentCard.entryType,
+              cefr: currentCard.cefr,
+              previousRating: currentCard.rating,
+              ratings: [rating],
+            },
+      };
+
+      setSessionHistory(nextHistory);
       setSessionStats((prev) => ({
         ...prev,
         [rating]: prev[rating] + 1,
       }));
       setIsFlipped(false);
 
+      const nextCompleted = completedTurns + 1;
+      setCompletedTurns(nextCompleted);
+
+      // In Full Set (bonus === 0), if user marks "unlearned" we add 1 extra turn to reinforce weak words
+      let nextTarget = targetTurns;
+      if (turnBonus === 0 && rating === 'unlearned') {
+        nextTarget = targetTurns + 1;
+        setTargetTurns(nextTarget);
+      }
+
+      if (nextCompleted >= nextTarget) {
+        setQueueIds([]);
+        setSessionComplete(true);
+        return;
+      }
+
       setQueueIds((prev) => {
         const [, ...rest] = prev;
-        if (rating === 'unlearned') {
-          // Re-insert 2-3 slots ahead in the current session so the user reviews it again soon
-          const insertIndex = Math.min(rest.length, 2);
-          const nextQueue = [...rest];
-          nextQueue.splice(insertIndex, 0, currentCard.id);
-          return nextQueue;
+        const nextQueue = [...rest];
+
+        if (rating === 'unlearned' && scopeCards.length > 1) {
+          const insertIdx = Math.min(nextQueue.length, 2);
+          nextQueue.splice(insertIdx, 0, currentCard.id);
         }
-        return rest;
+
+        // If queue is empty before reaching targetTurns, pick the next difficulty-weighted card
+        if (nextQueue.length === 0) {
+          const picked = pickNextWeightedCardId(scopeCards, nextHistory, currentCard.id);
+          if (picked) nextQueue.push(picked);
+        }
+
+        return nextQueue;
       });
     },
-    [currentCard, onRateCard]
+    [
+      currentCard,
+      sessionComplete,
+      onRateCard,
+      sessionHistory,
+      completedTurns,
+      targetTurns,
+      turnBonus,
+      scopeCards,
+    ]
   );
 
-  // Keyboard shortcuts: Space (flip), 1/2/3 (rate), A (audio)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen || !currentCard) return;
@@ -171,71 +281,126 @@ export default function StudyView({
   }, [currentCard, handleRate, isModalOpen]);
 
   const suggestedRating = currentCard ? getSuggestedRating(currentCard.cefr) : null;
-  const completedCount = sessionStats.somewhat + sessionStats.mastered;
-  const totalDenominator = Math.max(initialQueueLength, completedCount + queueIds.length, 1);
-  const progressPercent = Math.min(100, Math.round((completedCount / totalDenominator) * 100));
+  const effectiveTarget = Math.max(targetTurns, 1);
+  const progressPercent = Math.min(100, Math.round((completedTurns / effectiveTarget) * 100));
+
+  const reportItems = useMemo(() => {
+    return Object.values(sessionHistory).map((rec) => {
+      const firstInSession = rec.ratings[0];
+      const finalInSession = rec.ratings[rec.ratings.length - 1];
+      const baseline = rec.previousRating ?? firstInSession;
+      const delta = ratingScore(finalInSession) - ratingScore(baseline);
+
+      let status: 'improved' | 'mastered' | 'steady' | 'needs_work' = 'steady';
+      if (delta > 0 || (rec.ratings.length > 1 && ratingScore(finalInSession) > ratingScore(firstInSession))) {
+        status = 'improved';
+      } else if (finalInSession === 'mastered') {
+        status = 'mastered';
+      } else if (finalInSession === 'unlearned' || delta < 0) {
+        status = 'needs_work';
+      }
+
+      return { ...rec, status };
+    });
+  }, [sessionHistory]);
+
+  const improvedCount = reportItems.filter(
+    (item) => item.status === 'improved' || item.status === 'mastered'
+  ).length;
+
+  const currentTopicObj = currentCard
+    ? topics.find((tp) => tp.id === currentCard.topicId)
+    : undefined;
 
   return (
     <div className="w-full max-w-4xl mx-auto px-4 py-6 sm:py-8 space-y-6">
-      {/* Control Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 rounded-2xl p-3.5 shadow-sm">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-500 dark:text-stone-400 pl-1">
-            <Layers className="w-4 h-4" />
-            <span>Bộ thẻ:</span>
+      {/* Control Bar: Topic + Entry Type + Scalable Turn Selector */}
+      <div className="bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 rounded-2xl p-4 shadow-sm space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Topic Selector */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-500 dark:text-stone-400">
+              <Layers className="w-4 h-4" />
+              {t.topicLabel}
+            </span>
+            <select
+              value={selectedTopicId}
+              onChange={(e) => onSelectTopic(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="ALL">
+                {t.allTopics} ({cards.length})
+              </option>
+              {topics.map((topic) => {
+                const count = cards.filter((c) => c.topicId === topic.id).length;
+                return (
+                  <option key={topic.id} value={topic.id}>
+                    {getTopicName(topic, lang)} ({count})
+                  </option>
+                );
+              })}
+            </select>
+
+            {/* Entry Type Filter */}
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-stone-500 dark:text-stone-400 ml-1">
+              <Tag className="w-3.5 h-3.5" />
+              {t.entryTypeLabel}
+            </span>
+            <select
+              value={entryTypeFilter}
+              onChange={(e) => setEntryTypeFilter(e.target.value as 'ALL' | EntryType)}
+              className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="ALL">{t.allTypes}</option>
+              <option value="word">{t.entryTypes.word}</option>
+              <option value="phrasal_verb">{t.entryTypes.phrasal_verb}</option>
+              <option value="idiom">{t.entryTypes.idiom}</option>
+              <option value="phrase">{t.entryTypes.phrase}</option>
+            </select>
           </div>
-          <select
-            value={selectedDeckId}
-            onChange={(e) => onSelectDeck(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-900 dark:text-stone-100 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          >
-            <option value="ALL">Tất cả bộ thẻ ({cards.length})</option>
-            {decks.map((deck) => {
-              const count = cards.filter((c) => c.deckId === deck.id).length;
-              return (
-                <option key={deck.id} value={deck.id}>
-                  {deck.name} ({count})
-                </option>
-              );
-            })}
-          </select>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-stone-100 dark:bg-stone-900 p-1 rounded-xl self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setStudyMode('due')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              studyMode === 'due'
-                ? 'bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 shadow-sm'
-                : 'text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span>Đến hạn ({dueCount})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setStudyMode('all')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              studyMode === 'all'
-                ? 'bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 shadow-sm'
-                : 'text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
-            }`}
-          >
-            <span>Ôn toàn bộ ({deckCards.length})</span>
-          </button>
+        {/* Turn Scale Picker: Full Set -> +10 / +20 / +30 / +40 / +50 */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2.5 border-t border-stone-100 dark:border-stone-800/80">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-500 dark:text-stone-400">
+            <Repeat className="w-3.5 h-3.5 text-indigo-500" />
+            <span>{t.turnScaleLabel}</span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {TURN_BONUS_OPTIONS.map((bonus) => {
+              const totalPreview = scopeCards.length > 0 ? scopeCards.length + bonus : 0;
+              const isActive = turnBonus === bonus;
+              return (
+                <button
+                  key={bonus}
+                  type="button"
+                  onClick={() => setTurnBonus(bonus)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all border ${
+                    isActive
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-stone-50 dark:bg-stone-900 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700 hover:border-indigo-400'
+                  }`}
+                >
+                  {bonus === 0 ? `${t.fullSet} (${totalPreview})` : `+${bonus} (${totalPreview})`}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Progress Bar */}
-      {deckCards.length > 0 && (
+      {/* Turn Progress Bar */}
+      {scopeCards.length > 0 && !sessionComplete && (
         <div className="space-y-1.5 max-w-2xl mx-auto">
           <div className="flex items-center justify-between text-xs font-medium text-stone-500 dark:text-stone-400">
             <span>
-              Còn lại trong lượt: <strong className="text-stone-800 dark:text-stone-200">{queueIds.length}</strong> thẻ
+              {t.turnProgress}{' '}
+              <strong className="text-stone-800 dark:text-stone-200">
+                {Math.min(completedTurns + 1, effectiveTarget)} / {effectiveTarget}
+              </strong>{' '}
+              ({Object.keys(sessionHistory).length} {t.uniqueWordsStudied})
             </span>
-            <span>Tiến độ: {progressPercent}%</span>
+            <span>{progressPercent}%</span>
           </div>
           <div className="h-2 w-full rounded-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden">
             <div
@@ -246,84 +411,174 @@ export default function StudyView({
         </div>
       )}
 
-      {/* Main Flashcard Stage or Empty/Completion State */}
-      {deckCards.length === 0 ? (
+      {/* Main Stage: Empty / Session Report / Active Flashcard */}
+      {scopeCards.length === 0 ? (
         <div className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-10 text-center space-y-4 shadow-sm">
-          <p className="text-lg font-bold text-stone-800 dark:text-stone-100">
-            Bộ thẻ này chưa có từ vựng nào
-          </p>
-          <p className="text-sm text-stone-500 dark:text-stone-400">
-            Hãy dán danh sách từ hoặc tải file .docx / .txt để web tự động tạo thẻ và tra Cambridge Dictionary cho bạn.
-          </p>
+          <p className="text-lg font-bold text-stone-800 dark:text-stone-100">{t.emptyTopicTitle}</p>
+          <p className="text-sm text-stone-500 dark:text-stone-400">{t.emptyTopicDesc}</p>
           <button
             type="button"
             onClick={onOpenImport}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            <span>Thêm từ hàng loạt ngay</span>
+            <span>{t.addBulkBtn}</span>
           </button>
         </div>
-      ) : !currentCard ? (
-        <div className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-8 sm:p-10 text-center space-y-5 shadow-sm">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-8 h-8" />
-          </div>
-          <div>
+      ) : sessionComplete || !currentCard ? (
+        /* END-OF-SESSION DETAILED PROGRESS REPORT */
+        <div className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 space-y-6 shadow-sm">
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
             <h3 className="text-2xl font-bold text-stone-900 dark:text-stone-50">
-              Hoàn thành lượt ôn tập!
+              {t.sessionDoneTitle}
             </h3>
-            <p className="mt-1.5 text-sm text-stone-500 dark:text-stone-400">
-              {studyMode === 'due'
-                ? 'Không còn thẻ nào đến hạn ôn tập lúc này.'
-                : 'Bạn đã đi qua toàn bộ thẻ trong bộ thẻ này.'}
-            </p>
+            <p className="text-sm text-stone-500 dark:text-stone-400">{t.sessionDoneSub}</p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 max-w-md mx-auto pt-2">
-            <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-100 dark:border-rose-900/40 p-3">
-              <div className="text-xl font-bold text-rose-600 dark:text-rose-400">
-                {sessionStats.unlearned}
+          {/* Summary KPIs */}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40 p-3 text-center">
+              <div className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
+                {completedTurns}
               </div>
-              <div className="text-xs text-stone-600 dark:text-stone-400">Lượt chưa thuộc</div>
+              <div className="text-xs text-stone-600 dark:text-stone-400">{t.statTotalTurns}</div>
             </div>
-            <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-900/40 p-3">
-              <div className="text-xl font-bold text-amber-600 dark:text-amber-400">
-                {sessionStats.somewhat}
+            <div className="rounded-2xl bg-stone-50 dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 p-3 text-center">
+              <div className="text-xl font-bold text-stone-800 dark:text-stone-100">
+                {reportItems.length}
               </div>
-              <div className="text-xs text-stone-600 dark:text-stone-400">Tạm nhớ</div>
+              <div className="text-xs text-stone-600 dark:text-stone-400">{t.statUniqueWords}</div>
             </div>
-            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40 p-3">
+            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-900/40 p-3 text-center">
               <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
-                {sessionStats.mastered}
+                {improvedCount}/{reportItems.length}
               </div>
-              <div className="text-xs text-stone-600 dark:text-stone-400">Đã thuộc</div>
+              <div className="text-xs text-stone-600 dark:text-stone-400">{t.statImproved}</div>
             </div>
           </div>
+
+          {/* Rating counts */}
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="rounded-xl bg-rose-50/70 dark:bg-rose-950/30 py-2 px-3 text-rose-700 dark:text-rose-300 font-semibold">
+              {t.rateUnlearned}: {sessionStats.unlearned}
+            </div>
+            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 py-2 px-3 text-amber-700 dark:text-amber-300 font-semibold">
+              {t.rateSomewhat}: {sessionStats.somewhat}
+            </div>
+            <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 py-2 px-3 text-emerald-700 dark:text-emerald-300 font-semibold">
+              {t.rateMastered}: {sessionStats.mastered}
+            </div>
+          </div>
+
+          {/* Per-Word Progress Breakdown */}
+          {reportItems.length > 0 && (
+            <div className="rounded-2xl border border-stone-200 dark:border-stone-800 overflow-hidden">
+              <div className="grid grid-cols-12 gap-2 px-4 py-2.5 bg-stone-100/80 dark:bg-stone-900 text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                <div className="col-span-4">{t.reportWordCol}</div>
+                <div className="col-span-5">{t.reportHistoryCol}</div>
+                <div className="col-span-3 text-right">{t.reportProgressCol}</div>
+              </div>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800 max-h-72 overflow-y-auto">
+                {reportItems.map((item) => {
+                  const statusBadge = {
+                    improved: {
+                      text: t.progressImproved,
+                      cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+                    },
+                    mastered: {
+                      text: t.progressMastered,
+                      cls: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300',
+                    },
+                    steady: {
+                      text: t.progressSteady,
+                      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+                    },
+                    needs_work: {
+                      text: t.progressNeedsWork,
+                      cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300',
+                    },
+                  }[item.status];
+
+                  return (
+                    <div
+                      key={item.cardId}
+                      className="grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs bg-white dark:bg-[#181b22]"
+                    >
+                      <div className="col-span-4 min-w-0">
+                        <div className="font-bold text-stone-900 dark:text-stone-100 truncate">
+                          {item.word}
+                        </div>
+                        <div className="flex items-center gap-1 mt-0.5">
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[10px] font-semibold border ${getEntryTypeBadgeClasses(
+                              item.entryType
+                            )}`}
+                          >
+                            {t.entryTypes[item.entryType]}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${getCefrBadgeClasses(
+                              item.cefr
+                            )}`}
+                          >
+                            {item.cefr}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="col-span-5 flex items-center gap-1 flex-wrap">
+                        {item.ratings.map((r, idx) => (
+                          <React.Fragment key={idx}>
+                            {idx > 0 && <ArrowRight className="w-3 h-3 text-stone-400 shrink-0" />}
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
+                                r === 'mastered'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : r === 'somewhat'
+                                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              }`}
+                            >
+                              {t.ratings[r]}
+                            </span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+
+                      <div className="col-span-3 flex justify-end">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge.cls}`}
+                        >
+                          {item.status === 'improved' && <TrendingUp className="w-3 h-3" />}
+                          {statusBadge.text}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-center gap-3 flex-wrap pt-2">
             <button
               type="button"
-              onClick={() => {
-                if (studyMode === 'due') {
-                  setStudyMode('all');
-                } else {
-                  startNewSession('all');
-                }
-              }}
+              onClick={() => startNewSession(turnBonus)}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-sm font-semibold shadow-sm"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>Học lại toàn bộ bộ thẻ</span>
+              <span>{t.studyAgainBtn}</span>
             </button>
-
             <button
               type="button"
               onClick={onOpenImport}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-200 text-sm font-semibold"
             >
               <Plus className="w-4 h-4" />
-              <span>Thêm từ mới</span>
+              <span>{t.addMoreWordsBtn}</span>
             </button>
           </div>
         </div>
@@ -332,42 +587,44 @@ export default function StudyView({
           {/* 3D NotebookLM Flashcard */}
           <Flashcard3D
             card={currentCard}
+            topicName={currentTopicObj ? getTopicName(currentTopicObj, lang) : undefined}
+            lang={lang}
             isFlipped={isFlipped}
             onFlip={() => setIsFlipped((prev) => !prev)}
             onEdit={onEditCard}
           />
 
-          {/* 3 Rating Buttons (ALWAYS visible below the card for fast-pass workflow) */}
+          {/* 3 Rating Buttons ALWAYS visible below the card */}
           <div className="max-w-2xl mx-auto space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* 1: Chưa thuộc */}
               <RatingButton
                 shortcut="1"
-                label="Chưa thuộc"
-                sublabel={formatIntervalLabel(currentCard, 'unlearned')}
+                label={t.rateUnlearned}
+                sublabel={t.repeatSoon}
                 isSuggested={suggestedRating === 'unlearned'}
+                suggestedPrefix={t.suggested}
                 cefr={currentCard.cefr}
                 tone="rose"
                 onClick={() => handleRate('unlearned')}
               />
 
-              {/* 2: Tạm nhớ */}
               <RatingButton
                 shortcut="2"
-                label="Tạm nhớ"
-                sublabel={`Ôn lại sau ${formatIntervalLabel(currentCard, 'somewhat')}`}
+                label={t.rateSomewhat}
+                sublabel={`${t.reviewIn} ${formatIntervalLabel(currentCard, 'somewhat')}`}
                 isSuggested={suggestedRating === 'somewhat'}
+                suggestedPrefix={t.suggested}
                 cefr={currentCard.cefr}
                 tone="amber"
                 onClick={() => handleRate('somewhat')}
               />
 
-              {/* 3: Đã thuộc */}
               <RatingButton
                 shortcut="3"
-                label="Đã thuộc"
-                sublabel={`Ôn lại sau ${formatIntervalLabel(currentCard, 'mastered')}`}
+                label={t.rateMastered}
+                sublabel={`${t.reviewIn} ${formatIntervalLabel(currentCard, 'mastered')}`}
                 isSuggested={suggestedRating === 'mastered'}
+                suggestedPrefix={t.suggested}
                 cefr={currentCard.cefr}
                 tone="emerald"
                 onClick={() => handleRate('mastered')}
@@ -377,12 +634,15 @@ export default function StudyView({
             <div className="flex items-center justify-center gap-4 text-[11px] text-stone-400 dark:text-stone-500 pt-1">
               <span className="inline-flex items-center gap-1">
                 <Keyboard className="w-3.5 h-3.5" />
-                Phím tắt: <strong>Space</strong> lật thẻ • <strong>1 / 2 / 3</strong> chọn mức • <strong>A</strong> nghe phát âm
+                {t.shortcutsHint}
               </span>
             </div>
           </div>
         </div>
       )}
+
+      {/* Daily Learning Progress Board (replaces "Due" mode!) */}
+      <DailyProgressBoard dailyLogs={dailyLogs} lang={lang} />
     </div>
   );
 }
@@ -392,6 +652,7 @@ interface RatingButtonProps {
   label: string;
   sublabel: string;
   isSuggested: boolean;
+  suggestedPrefix: string;
   cefr: string;
   tone: 'rose' | 'amber' | 'emerald';
   onClick: () => void;
@@ -402,6 +663,7 @@ function RatingButton({
   label,
   sublabel,
   isSuggested,
+  suggestedPrefix,
   cefr,
   tone,
   onClick,
@@ -440,7 +702,7 @@ function RatingButton({
           className={`absolute -top-2.5 right-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-sm ${toneStyles.badge}`}
         >
           <Sparkles className="w-2.5 h-2.5" />
-          Gợi ý ({cefr})
+          {suggestedPrefix} ({cefr})
         </span>
       )}
 

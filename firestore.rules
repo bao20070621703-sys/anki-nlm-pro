@@ -10,7 +10,7 @@ service cloud.firestore {
     // All user data is strictly scoped under /users/{userId}.
     // The parent /users/{userId} document is not used and has no
     // read/write access; all application data resides in the
-    // `decks` and `cards` subcollections.
+    // `decks`, `cards`, `topics`, and `dailyLogs` subcollections.
     //
     // Collection: /users/{userId}/decks/{deckId}
     // Document ID: deckId (string, 1..100 chars)
@@ -25,6 +25,8 @@ service cloud.firestore {
     // Required & Allowed Fields (exact schema):
     //   - id: string (required, immutable, == cardId, 1..100 chars)
     //   - deckId: string (required, 1..100 chars)
+    //   - topicId: string (required, 1..100 chars)
+    //   - entryType: string (required, enum: word|phrasal_verb|idiom|phrase)
     //   - word: string (required, 1..150 chars)
     //   - partOfSpeech: string (required, 0..60 chars)
     //   - ipa: string (required, 0..120 chars)
@@ -40,6 +42,26 @@ service cloud.firestore {
     //   - repetitions: int (required, 0..100000)
     //   - nextReviewAt: number (required, int or float, >= 0)
     //   - createdAt: number (required, immutable, int or float > 0)
+    //   - updatedAt: number (required, int or float > 0)
+    //
+    // Collection: /users/{userId}/topics/{topicId}
+    // Document ID: topicId (string, 1..100 chars)
+    // Required & Allowed Fields (exact schema):
+    //   - id: string (required, immutable, == topicId, 1..100 chars)
+    //   - nameVi: string (required, 1..120 chars)
+    //   - nameEn: string (required, 1..120 chars)
+    //   - descriptionVi: string (required, 0..500 chars)
+    //   - descriptionEn: string (required, 0..500 chars)
+    //   - imageUrl: string (required, 0..500 chars)
+    //   - accentColor: string (required, 0..30 chars)
+    //   - isCustom: bool (required)
+    //   - createdAt: number (required, immutable, int or float > 0)
+    //
+    // Collection: /users/{userId}/dailyLogs/{dateKey}
+    // Document ID: dateKey (string, YYYY-MM-DD, 10 chars)
+    // Required & Allowed Fields (exact schema):
+    //   - date: string (required, immutable, == dateKey, YYYY-MM-DD, 10 chars)
+    //   - cardIds: list (required, 0..5000 items)
     //   - updatedAt: number (required, int or float > 0)
     //
     // ===============================================================
@@ -98,6 +120,18 @@ service cloud.firestore {
       return value is int && value >= minVal && value <= maxVal;
     }
 
+    // Validate list type and inclusive size bounds
+    function isValidListSize(value, minSize, maxSize) {
+      return value is list && value.size() >= minSize && value.size() <= maxSize;
+    }
+
+    // Validate YYYY-MM-DD date key format (format only)
+    function isValidDateKey(value) {
+      return value is string &&
+             value.size() == 10 &&
+             value.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
     // ===============================================================
     // Domain Validators (Used in BOTH create and update)
     // ===============================================================
@@ -113,6 +147,11 @@ service cloud.firestore {
              isPositiveNumber(data.createdAt);
     }
 
+    function isValidEntryType(entryType) {
+      return entryType is string &&
+             entryType in ['word', 'phrasal_verb', 'idiom', 'phrase'];
+    }
+
     function isValidCefr(cefr) {
       return cefr is string &&
              cefr in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'C2+', 'UNKNOWN'];
@@ -125,16 +164,18 @@ service cloud.firestore {
 
     function isValidCard(data, cardId) {
       let allowedFields = [
-        'id', 'deckId', 'word', 'partOfSpeech', 'ipa', 'audioUrl',
-        'cefr', 'englishMeaning', 'example', 'vietnameseMeaning',
-        'cambridgeUrl', 'rating', 'intervalDays', 'easeFactor',
-        'repetitions', 'nextReviewAt', 'createdAt', 'updatedAt'
+        'id', 'deckId', 'topicId', 'entryType', 'word', 'partOfSpeech',
+        'ipa', 'audioUrl', 'cefr', 'englishMeaning', 'example',
+        'vietnameseMeaning', 'cambridgeUrl', 'rating', 'intervalDays',
+        'easeFactor', 'repetitions', 'nextReviewAt', 'createdAt', 'updatedAt'
       ];
       return hasOnlyAllowedFields(allowedFields) &&
              hasRequiredFields(allowedFields) &&
              validStringLength(data.id, 1, 100) &&
              data.id == cardId &&
              validStringLength(data.deckId, 1, 100) &&
+             validStringLength(data.topicId, 1, 100) &&
+             isValidEntryType(data.entryType) &&
              validStringLength(data.word, 1, 150) &&
              validStringLength(data.partOfSpeech, 0, 60) &&
              validStringLength(data.ipa, 0, 120) &&
@@ -150,6 +191,36 @@ service cloud.firestore {
              isIntInRange(data.repetitions, 0, 100000) &&
              isNonNegativeNumber(data.nextReviewAt) &&
              isPositiveNumber(data.createdAt) &&
+             isPositiveNumber(data.updatedAt);
+    }
+
+    function isValidTopic(data, topicId) {
+      let allowedFields = [
+        'id', 'nameVi', 'nameEn', 'descriptionVi', 'descriptionEn',
+        'imageUrl', 'accentColor', 'isCustom', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data.id, 1, 100) &&
+             data.id == topicId &&
+             validStringLength(data.nameVi, 1, 120) &&
+             validStringLength(data.nameEn, 1, 120) &&
+             validStringLength(data.descriptionVi, 0, 500) &&
+             validStringLength(data.descriptionEn, 0, 500) &&
+             validStringLength(data.imageUrl, 0, 500) &&
+             validStringLength(data.accentColor, 0, 30) &&
+             data.isCustom is bool &&
+             isPositiveNumber(data.createdAt);
+    }
+
+    function isValidDailyLog(data, dateKey) {
+      let allowedFields = ['date', 'cardIds', 'updatedAt'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             isValidDateKey(dateKey) &&
+             isValidDateKey(data.date) &&
+             data.date == dateKey &&
+             isValidListSize(data.cardIds, 0, 5000) &&
              isPositiveNumber(data.updatedAt);
     }
 
@@ -178,6 +249,26 @@ service cloud.firestore {
         allow update: if isOwner(userId) &&
                          isValidCard(request.resource.data, cardId) &&
                          areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /topics/{topicId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidTopic(request.resource.data, topicId);
+        allow update: if isOwner(userId) &&
+                         isValidTopic(request.resource.data, topicId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /dailyLogs/{dateKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidDailyLog(request.resource.data, dateKey);
+        allow update: if isOwner(userId) &&
+                         isValidDailyLog(request.resource.data, dateKey) &&
+                         areImmutableFieldsUnchanged(['date']);
         allow delete: if isOwner(userId);
       }
     }

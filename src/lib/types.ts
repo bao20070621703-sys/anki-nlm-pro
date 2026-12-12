@@ -1,10 +1,36 @@
+export type AppLanguage = 'vi' | 'en';
+
 export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2' | 'C2+' | 'UNKNOWN';
 
 export type RatingLevel = 'unlearned' | 'somewhat' | 'mastered';
 
+export type EntryType = 'word' | 'phrasal_verb' | 'idiom' | 'phrase';
+
+export type TurnBonusOption = 0 | 10 | 20 | 30 | 40 | 50;
+
+export interface Topic {
+  id: string;
+  nameVi: string;
+  nameEn: string;
+  descriptionVi: string;
+  descriptionEn: string;
+  imageUrl: string;
+  accentColor: string;
+  isCustom: boolean;
+  createdAt: number;
+}
+
+export interface DailyStudyLog {
+  date: string; // YYYY-MM-DD
+  cardIds: string[]; // Unique card IDs reviewed on this day
+  updatedAt: number;
+}
+
 export interface Flashcard {
   id: string;
   deckId: string;
+  topicId: string;
+  entryType: EntryType;
   word: string;
   partOfSpeech: string;
   ipa: string;
@@ -33,6 +59,8 @@ export interface Deck {
 export interface ParsedEntry {
   word: string;
   partOfSpeech?: string;
+  entryType?: EntryType;
+  topicId?: string;
   ipa?: string;
   audioUrl?: string;
   cefr?: CefrLevel;

@@ -12,21 +12,28 @@ import {
   LogIn,
   LogOut,
   Loader2,
+  Languages,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
 import { calculateNextReview } from '@/lib/srs';
+import { classifyTopic, detectEntryType } from '@/lib/classifier';
+import { DEFAULT_TOPIC_ID } from '@/lib/topics';
+import { getTodayDateKey, UI_TEXT } from '@/lib/i18n';
 import {
   deleteCardInCloud,
-  deleteDeckInCloud,
+  deleteTopicInCloud,
+  ensureTopicsInitialized,
   loadCloudData,
   loadLocalData,
+  normalizeCard,
   saveLocalData,
   syncWorkspaceToCloud,
   upsertCardsInCloud,
-  upsertDeckInCloud,
+  upsertDailyLogInCloud,
+  upsertTopicInCloud,
 } from '@/lib/storage';
-import { Deck, Flashcard, RatingLevel } from '@/lib/types';
+import { AppLanguage, DailyStudyLog, Deck, Flashcard, RatingLevel, Topic } from '@/lib/types';
 import StudyView from '@/components/StudyView';
 import LibraryView from '@/components/LibraryView';
 import ImportModal from '@/components/ImportModal';
@@ -38,22 +45,29 @@ export default function HomePage() {
   const [activeTab, setActiveTab] = useState<AppTab>('study');
   const [decks, setDecks] = useState<Deck[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
-  const [selectedDeckId, setSelectedDeckId] = useState<string>('ALL');
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [dailyLogs, setDailyLogs] = useState<Record<string, DailyStudyLog>>({});
+  const [selectedTopicId, setSelectedTopicId] = useState<string>('ALL');
   const [isHydrated, setIsHydrated] = useState(false);
 
+  const [lang, setLang] = useState<AppLanguage>('vi');
+  const [todayKey, setTodayKey] = useState<string>('');
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
   const [isDark, setIsDark] = useState(false);
 
-  // Firebase Auth state
   const [user, setUser] = useState<User | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  // Initial load from localStorage & dark mode preference
+  const t = UI_TEXT[lang];
+
+  // Initial load from localStorage, theme, and language preference
   useEffect(() => {
     const local = loadLocalData();
     setDecks(local.decks);
     setCards(local.cards);
+    setTopics(local.topics);
+    setDailyLogs(local.dailyLogs);
 
     const savedTheme = window.localStorage.getItem('anki_nlm_theme');
     const prefersDark =
@@ -61,6 +75,12 @@ export default function HomePage() {
       (!savedTheme && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
     setIsDark(prefersDark);
     document.documentElement.classList.toggle('dark', prefersDark);
+
+    const savedLang = window.localStorage.getItem('anki_nlm_lang');
+    if (savedLang === 'en' || savedLang === 'vi') {
+      setLang(savedLang);
+    }
+    setTodayKey(getTodayDateKey());
     setIsHydrated(true);
   }, []);
 
@@ -76,6 +96,8 @@ export default function HomePage() {
           const cloud = await loadCloudData(nextUser.uid);
           setDecks(cloud.decks);
           setCards(cloud.cards);
+          setTopics(cloud.topics);
+          setDailyLogs(cloud.dailyLogs);
         } catch {
           // Keep local data if offline
         } finally {
@@ -94,6 +116,12 @@ export default function HomePage() {
     window.localStorage.setItem('anki_nlm_theme', next ? 'dark' : 'light');
   };
 
+  const toggleLanguage = () => {
+    const next: AppLanguage = lang === 'vi' ? 'en' : 'vi';
+    setLang(next);
+    window.localStorage.setItem('anki_nlm_lang', next);
+  };
+
   const handleSignIn = async () => {
     if (!auth || !googleProvider) return;
     try {
@@ -108,57 +136,118 @@ export default function HomePage() {
     await signOut(auth);
   };
 
-  const persistState = useCallback((nextDecks: Deck[], nextCards: Flashcard[]) => {
-    setDecks(nextDecks);
-    setCards(nextCards);
-    saveLocalData(nextDecks, nextCards);
-  }, []);
+  const persistAll = useCallback(
+    (
+      nextDecks: Deck[],
+      nextCards: Flashcard[],
+      nextTopics: Topic[],
+      nextLogs: Record<string, DailyStudyLog>
+    ) => {
+      setDecks(nextDecks);
+      setCards(nextCards);
+      setTopics(nextTopics);
+      setDailyLogs(nextLogs);
+      saveLocalData(nextDecks, nextCards, nextTopics, nextLogs);
+    },
+    []
+  );
 
-  const handleCreateDeck = useCallback(
-    (name: string): Deck => {
-      const deck: Deck = {
-        id: `deck-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name,
-        description: '',
-        createdAt: Date.now(),
+  const handleCreateTopic = useCallback(
+    (name: string): Topic => {
+      const now = Date.now();
+      const topic: Topic = {
+        id: `topic-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        nameVi: name,
+        nameEn: name,
+        descriptionVi: 'Chủ đề từ vựng do bạn tạo.',
+        descriptionEn: 'Custom vocabulary topic.',
+        imageUrl: '/topics/general-vocab.svg',
+        accentColor: '#4f46e5',
+        isCustom: true,
+        createdAt: now,
       };
-      const nextDecks = [...decks, deck];
-      persistState(nextDecks, cards);
+      const nextTopics = [...topics, topic];
+      persistAll(decks, cards, nextTopics, dailyLogs);
       if (user) {
-        upsertDeckInCloud(user.uid, deck).catch(() => {});
+        upsertTopicInCloud(user.uid, topic).catch(() => {});
       }
-      return deck;
+      return topic;
     },
-    [decks, cards, persistState, user]
+    [topics, decks, cards, dailyLogs, persistAll, user]
   );
 
-  const handleRenameDeck = useCallback(
-    (deckId: string, newName: string) => {
-      const nextDecks = decks.map((d) => (d.id === deckId ? { ...d, name: newName } : d));
-      persistState(nextDecks, cards);
-      const updated = nextDecks.find((d) => d.id === deckId);
-      if (user && updated) {
-        upsertDeckInCloud(user.uid, updated).catch(() => {});
+  const handleRenameTopic = useCallback(
+    (topicId: string, newName: string) => {
+      let updatedTopic: Topic | null = null;
+      const nextTopics = topics.map((tp) => {
+        if (tp.id !== topicId) return tp;
+        updatedTopic =
+          lang === 'en'
+            ? { ...tp, nameEn: newName }
+            : { ...tp, nameVi: newName };
+        return updatedTopic;
+      });
+      persistAll(decks, cards, nextTopics, dailyLogs);
+      if (user && updatedTopic) {
+        upsertTopicInCloud(user.uid, updatedTopic).catch(() => {});
       }
     },
-    [decks, cards, persistState, user]
+    [topics, lang, decks, cards, dailyLogs, persistAll, user]
   );
 
-  const handleDeleteDeck = useCallback(
-    (deckId: string) => {
-      const nextDecks = decks.filter((d) => d.id !== deckId);
-      const removedCardIds = cards.filter((c) => c.deckId === deckId).map((c) => c.id);
-      const nextCards = cards.filter((c) => c.deckId !== deckId);
-      persistState(nextDecks, nextCards);
-      if (selectedDeckId === deckId) {
-        setSelectedDeckId('ALL');
+  const handleDeleteTopic = useCallback(
+    (topicId: string) => {
+      const nextTopics = topics.filter((tp) => tp.id !== topicId);
+      const movedCards: Flashcard[] = [];
+      const nextCards = cards.map((c) => {
+        if (c.topicId !== topicId) return c;
+        const moved = { ...c, topicId: DEFAULT_TOPIC_ID, updatedAt: Date.now() };
+        movedCards.push(moved);
+        return moved;
+      });
+      persistAll(decks, nextCards, nextTopics, dailyLogs);
+      if (selectedTopicId === topicId) {
+        setSelectedTopicId('ALL');
       }
       if (user) {
-        deleteDeckInCloud(user.uid, deckId, removedCardIds).catch(() => {});
+        deleteTopicInCloud(user.uid, topicId).catch(() => {});
+        if (movedCards.length > 0) {
+          upsertCardsInCloud(user.uid, movedCards).catch(() => {});
+        }
       }
     },
-    [decks, cards, selectedDeckId, persistState, user]
+    [topics, cards, decks, dailyLogs, selectedTopicId, persistAll, user]
   );
+
+  const handleAutoClassifyAll = useCallback(() => {
+    const now = Date.now();
+    const changedCards: Flashcard[] = [];
+    const nextCards = cards.map((card) => {
+      const entryType =
+        card.entryType || detectEntryType(card.word, card.partOfSpeech, card.englishMeaning);
+      const topicId = classifyTopic({
+        word: card.word,
+        englishMeaning: card.englishMeaning,
+        vietnameseMeaning: card.vietnameseMeaning,
+        example: card.example,
+        partOfSpeech: card.partOfSpeech,
+        entryType,
+      });
+      if (card.topicId !== topicId || card.entryType !== entryType) {
+        const updated = { ...card, topicId, entryType, updatedAt: now };
+        changedCards.push(updated);
+        return updated;
+      }
+      return card;
+    });
+
+    if (changedCards.length > 0) {
+      persistAll(decks, nextCards, topics, dailyLogs);
+      if (user) {
+        upsertCardsInCloud(user.uid, changedCards).catch(() => {});
+      }
+    }
+  }, [cards, decks, topics, dailyLogs, persistAll, user]);
 
   const handleRateCard = useCallback(
     (cardId: string, rating: RatingLevel) => {
@@ -169,44 +258,68 @@ export default function HomePage() {
         updatedCard = { ...card, ...patch };
         return updatedCard;
       });
-      persistState(decks, nextCards);
-      if (user && updatedCard) {
-        upsertCardsInCloud(user.uid, [updatedCard]).catch(() => {});
+
+      // Record unique cardId into today's daily study log (no duplicate counting!)
+      const todayKey = getTodayDateKey();
+      const existingLog = dailyLogs[todayKey];
+      const existingIds = existingLog?.cardIds || [];
+      let nextLogs = dailyLogs;
+      let updatedLog: DailyStudyLog | null = null;
+
+      if (!existingIds.includes(cardId)) {
+        updatedLog = {
+          date: todayKey,
+          cardIds: [...existingIds, cardId],
+          updatedAt: Date.now(),
+        };
+        nextLogs = {
+          ...dailyLogs,
+          [todayKey]: updatedLog,
+        };
+      }
+
+      persistAll(decks, nextCards, topics, nextLogs);
+
+      if (user) {
+        if (updatedCard) {
+          upsertCardsInCloud(user.uid, [updatedCard]).catch(() => {});
+        }
+        if (updatedLog) {
+          upsertDailyLogInCloud(user.uid, updatedLog).catch(() => {});
+        }
       }
     },
-    [cards, decks, persistState, user]
+    [cards, dailyLogs, decks, topics, persistAll, user]
   );
 
   const handleSaveEditedCard = useCallback(
     (updated: Flashcard) => {
       const nextCards = cards.map((c) => (c.id === updated.id ? updated : c));
-      persistState(decks, nextCards);
+      persistAll(decks, nextCards, topics, dailyLogs);
       setEditingCard(null);
       if (user) {
         upsertCardsInCloud(user.uid, [updated]).catch(() => {});
       }
     },
-    [cards, decks, persistState, user]
+    [cards, decks, topics, dailyLogs, persistAll, user]
   );
 
   const handleDeleteCard = useCallback(
     (cardId: string) => {
       const nextCards = cards.filter((c) => c.id !== cardId);
-      persistState(decks, nextCards);
+      persistAll(decks, nextCards, topics, dailyLogs);
       if (user) {
         deleteCardInCloud(user.uid, cardId).catch(() => {});
       }
     },
-    [cards, decks, persistState, user]
+    [cards, decks, topics, dailyLogs, persistAll, user]
   );
 
   const handleImportCards = useCallback(
-    (incomingCards: Flashcard[], targetDeckId: string) => {
+    (incomingCards: Flashcard[], focusTopicId: string | 'ALL') => {
       const existingByWord = new Map<string, Flashcard>();
       for (const card of cards) {
-        if (card.deckId === targetDeckId) {
-          existingByWord.set(card.word.toLowerCase(), card);
-        }
+        existingByWord.set(card.word.toLowerCase(), card);
       }
 
       const upsertedList: Flashcard[] = [];
@@ -218,6 +331,8 @@ export default function HomePage() {
         if (existing) {
           const merged: Flashcard = {
             ...existing,
+            topicId: incoming.topicId || existing.topicId,
+            entryType: incoming.entryType || existing.entryType,
             partOfSpeech: incoming.partOfSpeech || existing.partOfSpeech,
             ipa: incoming.ipa || existing.ipa,
             audioUrl: incoming.audioUrl || existing.audioUrl,
@@ -238,34 +353,44 @@ export default function HomePage() {
       }
 
       const nextCards = Array.from(updatedMap.values());
-      persistState(decks, nextCards);
-      setSelectedDeckId(targetDeckId);
+      persistAll(decks, nextCards, topics, dailyLogs);
+      setSelectedTopicId(focusTopicId);
       setActiveTab('study');
 
       if (user && upsertedList.length > 0) {
         upsertCardsInCloud(user.uid, upsertedList).catch(() => {});
       }
     },
-    [cards, decks, persistState, user]
+    [cards, decks, topics, dailyLogs, persistAll, user]
   );
 
   const handleRestoreBackup = useCallback(
-    (backup: { decks: Deck[]; cards: Flashcard[] }) => {
-      persistState(backup.decks, backup.cards);
+    (backup: {
+      decks: Deck[];
+      cards: Flashcard[];
+      topics?: Topic[];
+      dailyLogs?: Record<string, DailyStudyLog>;
+    }) => {
+      const nextCards = backup.cards.map(normalizeCard);
+      const nextTopics = ensureTopicsInitialized(backup.topics);
+      const nextLogs = backup.dailyLogs || dailyLogs;
+      persistAll(backup.decks, nextCards, nextTopics, nextLogs);
       if (user) {
-        syncWorkspaceToCloud(user.uid, backup.decks, backup.cards).catch(() => {});
+        syncWorkspaceToCloud(user.uid, backup.decks, nextCards, nextTopics, nextLogs).catch(
+          () => {}
+        );
       }
     },
-    [persistState, user]
+    [dailyLogs, persistAll, user]
   );
 
-  const dueTotal = cards.filter((c) => c.nextReviewAt <= Date.now()).length;
+  const todayUniqueCount = todayKey ? dailyLogs[todayKey]?.cardIds?.length || 0 : 0;
 
   return (
     <div className="min-h-screen flex flex-col">
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 backdrop-blur-md bg-[#f8f7f4]/85 dark:bg-[#0f1115]/85 border-b border-stone-200/80 dark:border-stone-800">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2 sm:gap-3">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm font-extrabold text-sm">
@@ -276,7 +401,7 @@ export default function HomePage() {
                 Anki NLM
               </div>
               <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
-                Flashcard Cambridge & CEFR
+                {t.brandSub}
               </div>
             </div>
           </div>
@@ -293,10 +418,10 @@ export default function HomePage() {
               }`}
             >
               <BookOpenCheck className="w-4 h-4" />
-              <span>Học tập</span>
-              {dueTotal > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 text-[10px] font-bold">
-                  {dueTotal}
+              <span>{t.tabStudy}</span>
+              {todayUniqueCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold">
+                  {todayUniqueCount}
                 </span>
               )}
             </button>
@@ -310,25 +435,38 @@ export default function HomePage() {
               }`}
             >
               <Library className="w-4 h-4" />
-              <span>Thư viện ({cards.length})</span>
+              <span>
+                {t.tabLibrary} ({cards.length})
+              </span>
             </button>
           </nav>
 
           {/* Right Actions */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setIsImportOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors"
             >
               <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">Nhập từ</span>
+              <span className="hidden sm:inline">{t.btnImport}</span>
+            </button>
+
+            {/* VI / EN Language Switcher */}
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              title={lang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-bold"
+            >
+              <Languages className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>{lang === 'vi' ? 'VI' : 'EN'}</span>
             </button>
 
             <button
               type="button"
               onClick={toggleTheme}
-              title={isDark ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
+              title={isDark ? 'Light mode' : 'Dark mode'}
               className="p-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -339,15 +477,15 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  title={`Đang đồng bộ với ${user.email || 'Google'} — Ấn để đăng xuất`}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+                  title={user.email || 'Cloud Sync'}
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
                 >
                   {isSyncing ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Cloud className="w-3.5 h-3.5" />
                   )}
-                  <span className="hidden md:inline max-w-[100px] truncate">
+                  <span className="hidden md:inline max-w-[90px] truncate">
                     {user.displayName || 'Cloud'}
                   </span>
                   <LogOut className="w-3.5 h-3.5 opacity-70" />
@@ -356,19 +494,16 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={handleSignIn}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-700 dark:text-stone-200 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-700 dark:text-stone-200 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
                 >
                   <LogIn className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Đăng nhập Google</span>
+                  <span className="hidden md:inline">{t.signInGoogle}</span>
                 </button>
               )
             ) : (
-              <span
-                title="Đang lưu trên trình duyệt (Local Mode). Thêm biến môi trường Firebase để đồng bộ Cloud."
-                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-500 dark:text-stone-400 text-xs font-medium"
-              >
+              <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-500 dark:text-stone-400 text-xs font-medium">
                 <HardDrive className="w-3.5 h-3.5" />
-                <span>Local</span>
+                <span>{t.localMode}</span>
               </span>
             )}
           </div>
@@ -383,10 +518,12 @@ export default function HomePage() {
           </div>
         ) : activeTab === 'study' ? (
           <StudyView
-            decks={decks}
+            topics={topics}
             cards={cards}
-            selectedDeckId={selectedDeckId}
-            onSelectDeck={setSelectedDeckId}
+            dailyLogs={dailyLogs}
+            lang={lang}
+            selectedTopicId={selectedTopicId}
+            onSelectTopic={setSelectedTopicId}
             onRateCard={handleRateCard}
             onEditCard={(card) => setEditingCard(card)}
             onOpenImport={() => setIsImportOpen(true)}
@@ -394,13 +531,19 @@ export default function HomePage() {
           />
         ) : (
           <LibraryView
+            topics={topics}
             decks={decks}
             cards={cards}
-            selectedDeckId={selectedDeckId}
-            onSelectDeck={setSelectedDeckId}
-            onCreateDeck={handleCreateDeck}
-            onRenameDeck={handleRenameDeck}
-            onDeleteDeck={handleDeleteDeck}
+            dailyLogs={dailyLogs}
+            lang={lang}
+            onCreateTopic={handleCreateTopic}
+            onRenameTopic={handleRenameTopic}
+            onDeleteTopic={handleDeleteTopic}
+            onAutoClassifyAll={handleAutoClassifyAll}
+            onStudyTopic={(topicId) => {
+              setSelectedTopicId(topicId);
+              setActiveTab('study');
+            }}
             onEditCard={(card) => setEditingCard(card)}
             onDeleteCard={handleDeleteCard}
             onOpenImport={() => setIsImportOpen(true)}
@@ -412,10 +555,11 @@ export default function HomePage() {
       {/* Modals */}
       {isImportOpen && (
         <ImportModal
-          decks={decks}
-          defaultDeckId={selectedDeckId}
+          topics={topics}
+          defaultTopicId={selectedTopicId}
+          lang={lang}
           onClose={() => setIsImportOpen(false)}
-          onCreateDeck={handleCreateDeck}
+          onCreateTopic={handleCreateTopic}
           onImportCards={handleImportCards}
         />
       )}
@@ -423,7 +567,8 @@ export default function HomePage() {
       {editingCard && (
         <CardEditModal
           card={editingCard}
-          decks={decks}
+          topics={topics}
+          lang={lang}
           onClose={() => setEditingCard(null)}
           onSave={handleSaveEditedCard}
         />

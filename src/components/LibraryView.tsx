@@ -13,55 +13,83 @@ import {
   FolderPlus,
   Check,
   X,
+  ArrowLeft,
+  Sparkles,
+  Play,
+  LayoutGrid,
 } from 'lucide-react';
-import { CefrLevel, Deck, Flashcard } from '@/lib/types';
+import { AppLanguage, CefrLevel, DailyStudyLog, Deck, EntryType, Flashcard, Topic } from '@/lib/types';
 import { getCefrBadgeClasses } from '@/lib/srs';
+import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
+import { getTopicDescription, getTopicName } from '@/lib/topics';
 import { playWordAudio } from './Flashcard3D';
 
 interface LibraryViewProps {
+  topics: Topic[];
   decks: Deck[];
   cards: Flashcard[];
-  selectedDeckId: string;
-  onSelectDeck: (deckId: string) => void;
-  onCreateDeck: (name: string) => Deck;
-  onRenameDeck: (deckId: string, newName: string) => void;
-  onDeleteDeck: (deckId: string) => void;
+  dailyLogs: Record<string, DailyStudyLog>;
+  lang: AppLanguage;
+  onCreateTopic: (name: string) => Topic;
+  onRenameTopic: (topicId: string, newName: string) => void;
+  onDeleteTopic: (topicId: string) => void;
+  onAutoClassifyAll: () => void;
+  onStudyTopic: (topicId: string) => void;
   onEditCard: (card: Flashcard) => void;
   onDeleteCard: (cardId: string) => void;
   onOpenImport: () => void;
-  onRestoreBackup: (data: { decks: Deck[]; cards: Flashcard[] }) => void;
+  onRestoreBackup: (data: {
+    decks: Deck[];
+    cards: Flashcard[];
+    topics?: Topic[];
+    dailyLogs?: Record<string, DailyStudyLog>;
+  }) => void;
 }
 
 export default function LibraryView({
+  topics,
   decks,
   cards,
-  selectedDeckId,
-  onSelectDeck,
-  onCreateDeck,
-  onRenameDeck,
-  onDeleteDeck,
+  dailyLogs,
+  lang,
+  onCreateTopic,
+  onRenameTopic,
+  onDeleteTopic,
+  onAutoClassifyAll,
+  onStudyTopic,
   onEditCard,
   onDeleteCard,
   onOpenImport,
   onRestoreBackup,
 }: LibraryViewProps) {
+  const t = UI_TEXT[lang];
+
+  // null = Topic Visual Cards Grid; 'ALL' = All cards list; topicId = Cards inside that topic
+  const [activeTopicView, setActiveTopicView] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [entryTypeFilter, setEntryTypeFilter] = useState<'ALL' | EntryType>('ALL');
   const [cefrFilter, setCefrFilter] = useState<'ALL' | CefrLevel>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'due' | 'unlearned' | 'somewhat' | 'mastered' | 'new'>('ALL');
-  const [newDeckName, setNewDeckName] = useState('');
-  const [editingDeckId, setEditingDeckId] = useState<string | null>(null);
-  const [editingDeckName, setEditingDeckName] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'unlearned' | 'somewhat' | 'mastered' | 'new'>('ALL');
+
+  const [newTopicName, setNewTopicName] = useState('');
+  const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
+  const [editingTopicName, setEditingTopicName] = useState('');
   const backupInputRef = useRef<HTMLInputElement>(null);
 
-  const now = Date.now();
+  const activeTopicObj = useMemo(
+    () => (activeTopicView && activeTopicView !== 'ALL' ? topics.find((tp) => tp.id === activeTopicView) || null : null),
+    [topics, activeTopicView]
+  );
 
   const filteredCards = useMemo(() => {
     const q = search.trim().toLowerCase();
     return cards.filter((card) => {
-      if (selectedDeckId !== 'ALL' && card.deckId !== selectedDeckId) return false;
+      if (activeTopicView && activeTopicView !== 'ALL' && card.topicId !== activeTopicView) {
+        return false;
+      }
+      if (entryTypeFilter !== 'ALL' && card.entryType !== entryTypeFilter) return false;
       if (cefrFilter !== 'ALL' && card.cefr !== cefrFilter) return false;
 
-      if (statusFilter === 'due' && card.nextReviewAt > now) return false;
       if (statusFilter === 'new' && card.rating !== null) return false;
       if (
         (statusFilter === 'unlearned' ||
@@ -78,18 +106,21 @@ export default function LibraryView({
       }
       return true;
     });
-  }, [cards, selectedDeckId, cefrFilter, statusFilter, search, now]);
+  }, [cards, activeTopicView, entryTypeFilter, cefrFilter, statusFilter, search]);
 
-  const handleCreateDeckSubmit = (e: React.FormEvent) => {
+  const handleCreateTopicSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newDeckName.trim()) return;
-    const created = onCreateDeck(newDeckName.trim());
-    setNewDeckName('');
-    onSelectDeck(created.id);
+    if (!newTopicName.trim()) return;
+    onCreateTopic(newTopicName.trim());
+    setNewTopicName('');
   };
 
   const handleExportJson = () => {
-    const payload = JSON.stringify({ decks, cards, exportedAt: new Date().toISOString() }, null, 2);
+    const payload = JSON.stringify(
+      { decks, cards, topics, dailyLogs, exportedAt: new Date().toISOString() },
+      null,
+      2
+    );
     const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -104,7 +135,12 @@ export default function LibraryView({
       const text = await file.text();
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed?.decks) && Array.isArray(parsed?.cards)) {
-        onRestoreBackup({ decks: parsed.decks, cards: parsed.cards });
+        onRestoreBackup({
+          decks: parsed.decks,
+          cards: parsed.cards,
+          topics: Array.isArray(parsed?.topics) ? parsed.topics : undefined,
+          dailyLogs: parsed?.dailyLogs && typeof parsed.dailyLogs === 'object' ? parsed.dailyLogs : undefined,
+        });
       }
     } catch {
       // ignore invalid json
@@ -113,340 +149,496 @@ export default function LibraryView({
 
   const formatReviewBadge = (card: Flashcard) => {
     if (card.rating === null) {
-      return { text: 'Thẻ mới', cls: 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300' };
+      return { text: t.statusNew, cls: 'bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300' };
     }
     if (card.rating === 'unlearned') {
-      return { text: 'Chưa thuộc', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' };
+      return { text: t.rateUnlearned, cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' };
     }
     if (card.rating === 'somewhat') {
-      return { text: `Tạm nhớ (${card.intervalDays}d)`, cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' };
+      return { text: `${t.rateSomewhat} (${card.intervalDays}d)`, cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' };
     }
-    return { text: `Đã thuộc (${card.intervalDays}d)`, cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' };
+    return { text: `${t.rateMastered} (${card.intervalDays}d)`, cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' };
   };
 
-  return (
-    <div className="w-full max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-6">
-      {/* Top Deck Bar & Backup Actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Decks Sidebar */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-5 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-stone-900 dark:text-stone-50">Bộ thẻ của bạn</h2>
-              <span className="text-xs font-semibold text-stone-400">{decks.length} bộ</span>
-            </div>
+  // ==================== TOPIC GRID VIEW ====================
+  if (activeTopicView === null) {
+    return (
+      <div className="w-full max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-6">
+        {/* Header & Quick Actions */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 rounded-3xl p-5 shadow-sm">
+          <div>
+            <h2 className="text-xl font-extrabold text-stone-900 dark:text-stone-50">
+              {t.libraryTitle}
+            </h2>
+            <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-0.5">
+              {t.librarySub}
+            </p>
+          </div>
 
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => onSelectDeck('ALL')}
-                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
-                  selectedDeckId === 'ALL'
-                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                    : 'text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800/70'
-                }`}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={onAutoClassifyAll}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 text-xs font-semibold transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{t.autoClassifyBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTopicView('ALL')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>
+                {t.viewAllCards} ({cards.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t.exportJson}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{t.importJson}</span>
+            </button>
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImportJson(file);
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Visual Topic Cards Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {topics.map((topic) => {
+            const topicCards = cards.filter((c) => c.topicId === topic.id);
+            const count = topicCards.length;
+            const isEditing = editingTopicId === topic.id;
+            const topicTitle = getTopicName(topic, lang);
+            const topicDesc = getTopicDescription(topic, lang);
+
+            // Count entry types inside this topic
+            const typeCounts = {
+              word: topicCards.filter((c) => c.entryType === 'word').length,
+              phrasal_verb: topicCards.filter((c) => c.entryType === 'phrasal_verb').length,
+              idiom: topicCards.filter((c) => c.entryType === 'idiom').length,
+              phrase: topicCards.filter((c) => c.entryType === 'phrase').length,
+            };
+
+            return (
+              <div
+                key={topic.id}
+                onClick={() => {
+                  if (!isEditing) setActiveTopicView(topic.id);
+                }}
+                className="group cursor-pointer rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 overflow-hidden shadow-sm hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700 transition-all flex flex-col"
               >
-                <span>Tất cả thẻ</span>
-                <span className="text-xs opacity-75">{cards.length}</span>
-              </button>
-
-              {decks.map((deck) => {
-                const count = cards.filter((c) => c.deckId === deck.id).length;
-                const isEditing = editingDeckId === deck.id;
-
-                return (
+                {/* Topic Cover Illustration */}
+                <div className="relative h-36 w-full overflow-hidden bg-stone-100 dark:bg-stone-900">
+                  <img
+                    src={topic.imageUrl}
+                    alt={topicTitle}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                  <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md text-white text-xs font-bold">
+                    {count} {t.wordsUnit}
+                  </div>
                   <div
-                    key={deck.id}
-                    className={`group flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-sm transition-colors ${
-                      selectedDeckId === deck.id
-                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold'
-                        : 'text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800/70'
-                    }`}
+                    className="absolute top-3 right-3 flex items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
                   >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTopicId(topic.id);
+                        setEditingTopicName(topicTitle);
+                      }}
+                      title={t.renameTopicTooltip}
+                      className="p-1.5 rounded-full bg-black/45 hover:bg-black/70 text-white backdrop-blur-md transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    {topic.isCustom && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(t.confirmDeleteTopic)) {
+                            onDeleteTopic(topic.id);
+                          }
+                        }}
+                        className="p-1.5 rounded-full bg-rose-600/80 hover:bg-rose-600 text-white backdrop-blur-md transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Topic Body */}
+                <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
+                  <div>
                     {isEditing ? (
-                      <div className="flex items-center gap-1 flex-1">
+                      <div
+                        className="flex items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <input
                           type="text"
-                          value={editingDeckName}
-                          onChange={(e) => setEditingDeckName(e.target.value)}
-                          className="flex-1 px-2 py-1 rounded-lg border border-indigo-300 bg-white dark:bg-stone-900 text-xs"
+                          value={editingTopicName}
+                          onChange={(e) => setEditingTopicName(e.target.value)}
+                          className="flex-1 px-2.5 py-1.5 rounded-xl border border-indigo-400 bg-stone-50 dark:bg-stone-900 text-sm font-semibold focus:outline-none"
                           autoFocus
                         />
                         <button
                           type="button"
                           onClick={() => {
-                            if (editingDeckName.trim()) {
-                              onRenameDeck(deck.id, editingDeckName.trim());
+                            if (editingTopicName.trim()) {
+                              onRenameTopic(topic.id, editingTopicName.trim());
                             }
-                            setEditingDeckId(null);
+                            setEditingTopicId(null);
                           }}
-                          className="p-1 text-emerald-600"
+                          className="p-1.5 rounded-lg bg-emerald-600 text-white"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditingDeckId(null)}
-                          className="p-1 text-stone-400"
+                          onClick={() => setEditingTopicId(null)}
+                          className="p-1.5 rounded-lg bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => onSelectDeck(deck.id)}
-                          className="flex-1 text-left truncate"
-                        >
-                          {deck.name}
-                        </button>
-                        <div className="flex items-center gap-1">
-                          <span className="text-xs opacity-70 mr-1">{count}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingDeckId(deck.id);
-                              setEditingDeckName(deck.name);
-                            }}
-                            title="Đổi tên bộ thẻ"
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-stone-200 dark:hover:bg-stone-700 transition-opacity"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          {decks.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (window.confirm(`Xoá bộ thẻ "${deck.name}" và toàn bộ thẻ bên trong?`)) {
-                                  onDeleteDeck(deck.id);
-                                }
-                              }}
-                              title="Xoá bộ thẻ"
-                              className="opacity-0 group-hover:opacity-100 p-1 rounded text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-opacity"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      </>
+                      <h3 className="text-base font-bold text-stone-900 dark:text-stone-50 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                        {topicTitle}
+                      </h3>
+                    )}
+                    <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 line-clamp-2">
+                      {topicDesc}
+                    </p>
+                  </div>
+
+                  {/* Entry Type mini breakdown + Quick Study CTA */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800/80">
+                    <div className="flex items-center gap-1 flex-wrap text-[10px]">
+                      {typeCounts.word > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 font-semibold">
+                          {typeCounts.word} {t.entryTypes.word}
+                        </span>
+                      )}
+                      {typeCounts.phrasal_verb > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 font-semibold">
+                          {typeCounts.phrasal_verb} PV
+                        </span>
+                      )}
+                      {typeCounts.idiom > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-fuchsia-100 dark:bg-fuchsia-950/60 text-fuchsia-700 dark:text-fuchsia-300 font-semibold">
+                          {typeCounts.idiom} Idiom
+                        </span>
+                      )}
+                      {typeCounts.phrase > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-semibold">
+                          {typeCounts.phrase} Phrase
+                        </span>
+                      )}
+                    </div>
+
+                    {count > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStudyTopic(topic.id);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 transition-colors"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>{t.studyThisTopic}</span>
+                      </button>
                     )}
                   </div>
-                );
-              })}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Add Custom Topic Card */}
+          <form
+            onSubmit={handleCreateTopicSubmit}
+            className="rounded-3xl border-2 border-dashed border-stone-300 dark:border-stone-700 bg-stone-50/60 dark:bg-stone-900/30 p-6 flex flex-col items-center justify-center text-center gap-3 min-h-[240px]"
+          >
+            <div className="w-11 h-11 rounded-2xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+              <FolderPlus className="w-5 h-5" />
             </div>
-
-            <form onSubmit={handleCreateDeckSubmit} className="flex gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-              <input
-                type="text"
-                value={newDeckName}
-                onChange={(e) => setNewDeckName(e.target.value)}
-                placeholder="Tên bộ thẻ mới..."
-                className="flex-1 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <button
-                type="submit"
-                disabled={!newDeckName.trim()}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-xs font-semibold disabled:opacity-40"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                <span>Tạo</span>
-              </button>
-            </form>
-          </div>
-
-          {/* Backup / Restore */}
-          <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-5 shadow-sm space-y-3">
-            <h3 className="text-sm font-bold text-stone-800 dark:text-stone-100">Sao lưu dữ liệu</h3>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleExportJson}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Xuất JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => backupInputRef.current?.click()}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Khôi phục JSON</span>
-              </button>
-              <input
-                ref={backupInputRef}
-                type="file"
-                accept=".json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) handleImportJson(file);
-                }}
-              />
+            <div className="text-sm font-bold text-stone-800 dark:text-stone-100">
+              {t.createTopicBtn}
             </div>
-          </div>
-        </div>
-
-        {/* Cards List Panel */}
-        <div className="lg:col-span-8 space-y-4">
-          {/* Search & Filters */}
-          <div className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-3.5 shadow-sm flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm từ vựng, nghĩa Việt hoặc nghĩa Anh..."
-                className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            <select
-              value={cefrFilter}
-              onChange={(e) => setCefrFilter(e.target.value as 'ALL' | CefrLevel)}
-              className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-semibold"
+            <input
+              type="text"
+              value={newTopicName}
+              onChange={(e) => setNewTopicName(e.target.value)}
+              placeholder={t.newTopicPlaceholder}
+              className="w-full max-w-[220px] px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-center focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <button
+              type="submit"
+              disabled={!newTopicName.trim()}
+              className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 text-xs font-semibold disabled:opacity-40"
             >
-              <option value="ALL">Mọi CEFR</option>
-              {(['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'C2+', 'UNKNOWN'] as CefrLevel[]).map(
-                (lvl) => (
-                  <option key={lvl} value={lvl}>
-                    CEFR {lvl}
-                  </option>
-                )
-              )}
-            </select>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-              className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-semibold"
-            >
-              <option value="ALL">Mọi trạng thái</option>
-              <option value="due">Đến hạn ôn</option>
-              <option value="new">Thẻ mới</option>
-              <option value="unlearned">Chưa thuộc</option>
-              <option value="somewhat">Tạm nhớ</option>
-              <option value="mastered">Đã thuộc</option>
-            </select>
-          </div>
-
-          {/* Cards Grid */}
-          {filteredCards.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-10 text-center space-y-3">
-              <p className="text-sm font-semibold text-stone-700 dark:text-stone-300">
-                Không tìm thấy thẻ nào phù hợp bộ lọc.
-              </p>
-              <button
-                type="button"
-                onClick={onOpenImport}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Thêm từ mới</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredCards.map((card) => {
-                const reviewBadge = formatReviewBadge(card);
-                return (
-                  <div
-                    key={card.id}
-                    className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-4 sm:p-5 shadow-sm hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div className="space-y-1.5 flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="text-lg font-bold text-stone-900 dark:text-stone-50">
-                            {card.word}
-                          </h4>
-                          {card.ipa && (
-                            <span className="font-mono text-xs text-stone-500 dark:text-stone-400">
-                              {card.ipa}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => playWordAudio(card.word, card.audioUrl)}
-                            className="p-1 rounded-full hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500"
-                            title="Nghe phát âm"
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                          </button>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getCefrBadgeClasses(
-                              card.cefr
-                            )}`}
-                          >
-                            {card.cefr}
-                          </span>
-                          {card.partOfSpeech && (
-                            <span className="text-xs text-stone-400">({card.partOfSpeech})</span>
-                          )}
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${reviewBadge.cls}`}>
-                            {reviewBadge.text}
-                          </span>
-                        </div>
-
-                        {card.vietnameseMeaning && (
-                          <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
-                            {card.vietnameseMeaning}
-                          </p>
-                        )}
-                        {card.englishMeaning && (
-                          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
-                            {card.englishMeaning}
-                          </p>
-                        )}
-                        {card.example && (
-                          <p className="text-xs text-stone-500 dark:text-stone-400 italic">
-                            “{card.example}”
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={card.cambridgeUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Mở Cambridge Dictionary"
-                          className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-600 hover:text-indigo-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => onEditCard(card)}
-                          title="Chỉnh sửa"
-                          className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-600 hover:text-stone-900 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`Xoá thẻ "${card.word}"?`)) {
-                              onDeleteCard(card.id);
-                            }
-                          }}
-                          title="Xoá thẻ"
-                          className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+              + {t.createTopicBtn}
+            </button>
+          </form>
         </div>
       </div>
+    );
+  }
+
+  // ==================== TOPIC DETAIL / FULL CARDS LIST VIEW ====================
+  return (
+    <div className="w-full max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-5">
+      {/* Top Breadcrumb Banner */}
+      <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <button
+            type="button"
+            onClick={() => setActiveTopicView(null)}
+            className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-300"
+            title={t.backToTopics}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          {activeTopicObj && (
+            <img
+              src={activeTopicObj.imageUrl}
+              alt={getTopicName(activeTopicObj, lang)}
+              className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-stone-200 dark:border-stone-700"
+            />
+          )}
+
+          <div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900 dark:text-stone-50">
+              {activeTopicObj ? getTopicName(activeTopicObj, lang) : t.allTopics}
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              {activeTopicObj
+                ? getTopicDescription(activeTopicObj, lang)
+                : `${cards.length} ${t.wordsUnit}`}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onStudyTopic(activeTopicObj ? activeTopicObj.id : 'ALL')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-sm"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{t.studyThisTopic}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-xs sm:text-sm font-semibold text-stone-700 dark:text-stone-200"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t.btnImport}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Search + EntryType + CEFR + Status Filters */}
+      <div className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-3.5 shadow-sm flex flex-col md:flex-row gap-2.5">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t.searchPlaceholder}
+            className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+
+        <select
+          value={entryTypeFilter}
+          onChange={(e) => setEntryTypeFilter(e.target.value as 'ALL' | EntryType)}
+          className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-semibold"
+        >
+          <option value="ALL">{t.allTypes}</option>
+          <option value="word">{t.entryTypes.word}</option>
+          <option value="phrasal_verb">{t.entryTypes.phrasal_verb}</option>
+          <option value="idiom">{t.entryTypes.idiom}</option>
+          <option value="phrase">{t.entryTypes.phrase}</option>
+        </select>
+
+        <select
+          value={cefrFilter}
+          onChange={(e) => setCefrFilter(e.target.value as 'ALL' | CefrLevel)}
+          className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-semibold"
+        >
+          <option value="ALL">{t.allCefr}</option>
+          {(['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'C2+', 'UNKNOWN'] as CefrLevel[]).map((lvl) => (
+            <option key={lvl} value={lvl}>
+              CEFR {lvl}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+          className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-semibold"
+        >
+          <option value="ALL">{t.allStatus}</option>
+          <option value="new">{t.statusNew}</option>
+          <option value="unlearned">{t.rateUnlearned}</option>
+          <option value="somewhat">{t.rateSomewhat}</option>
+          <option value="mastered">{t.rateMastered}</option>
+        </select>
+      </div>
+
+      {/* Cards List */}
+      {filteredCards.length === 0 ? (
+        <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-stone-700 dark:text-stone-300">
+            {t.noMatchingCards}
+          </p>
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t.btnImport}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filteredCards.map((card) => {
+            const reviewBadge = formatReviewBadge(card);
+            const topicOfCard = topics.find((tp) => tp.id === card.topicId);
+            return (
+              <div
+                key={card.id}
+                className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-4 sm:p-5 shadow-sm hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-lg font-bold text-stone-900 dark:text-stone-50">
+                        {card.word}
+                      </h4>
+                      {card.ipa && (
+                        <span className="font-mono text-xs text-stone-500 dark:text-stone-400">
+                          {card.ipa}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => playWordAudio(card.word, card.audioUrl)}
+                        className="p-1 rounded-full hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500"
+                        title={t.listenAudio}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                      </button>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${getEntryTypeBadgeClasses(
+                          card.entryType
+                        )}`}
+                      >
+                        {t.entryTypes[card.entryType]}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getCefrBadgeClasses(
+                          card.cefr
+                        )}`}
+                      >
+                        {card.cefr}
+                      </span>
+                      {activeTopicView === 'ALL' && topicOfCard && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          {getTopicName(topicOfCard, lang)}
+                        </span>
+                      )}
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${reviewBadge.cls}`}>
+                        {reviewBadge.text}
+                      </span>
+                    </div>
+
+                    {card.vietnameseMeaning && (
+                      <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
+                        {card.vietnameseMeaning}
+                      </p>
+                    )}
+                    {card.englishMeaning && (
+                      <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
+                        {card.englishMeaning}
+                      </p>
+                    )}
+                    {card.example && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400 italic">
+                        “{card.example}”
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                      href={card.cambridgeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={t.openCambridge}
+                      className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-600 hover:text-indigo-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => onEditCard(card)}
+                      title={t.editCardTooltip}
+                      className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-600 hover:text-stone-900 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`${t.confirmDeleteCard} "${card.word}"?`)) {
+                          onDeleteCard(card.id);
+                        }
+                      }}
+                      className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

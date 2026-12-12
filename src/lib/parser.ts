@@ -1,3 +1,4 @@
+import { classifyTopic, detectEntryType } from './classifier';
 import { CefrLevel, ParsedEntry } from './types';
 
 const VIETNAMESE_CHAR_REGEX = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
@@ -46,9 +47,24 @@ function finalizeEntry(partial: Partial<ParsedEntry>): ParsedEntry | null {
   if (!rawWord) return null;
 
   const cefr = partial.cefr || extractInlineCefr(partial.word || '');
+  const entryType =
+    partial.entryType || detectEntryType(rawWord, partial.partOfSpeech, partial.englishMeaning);
+  const topicId =
+    partial.topicId ||
+    classifyTopic({
+      word: rawWord,
+      partOfSpeech: partial.partOfSpeech,
+      englishMeaning: partial.englishMeaning,
+      vietnameseMeaning: partial.vietnameseMeaning,
+      example: partial.example,
+      entryType,
+    });
+
   const entry: ParsedEntry = {
     word: rawWord,
     partOfSpeech: partial.partOfSpeech?.trim() || undefined,
+    entryType,
+    topicId,
     ipa: partial.ipa?.trim() || undefined,
     audioUrl: partial.audioUrl?.trim() || undefined,
     cefr,
@@ -194,7 +210,7 @@ function parseSingleLine(line: string): ParsedEntry | null {
   if (separatorMatch) {
     const left = cleanWordToken(separatorMatch[1]);
     const right = separatorMatch[2].trim();
-    if (left && right && left.split(/\s+/).length <= 5) {
+    if (left && right && left.split(/\s+/).length <= 10) {
       const partial: Partial<ParsedEntry> = { word: left };
       if (URL_REGEX.test(right)) {
         partial.cambridgeUrl = right;
