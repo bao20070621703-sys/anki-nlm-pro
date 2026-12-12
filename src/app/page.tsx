@@ -8,24 +8,25 @@ import {
   Moon,
   Sun,
   Cloud,
-  HardDrive,
   LogIn,
   LogOut,
   Loader2,
   Languages,
+  AlertTriangle,
+  UserX,
 } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { auth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth, isFirebaseConfigured } from '@/lib/firebase';
 import { calculateNextReview } from '@/lib/srs';
 import { classifyTopic, detectEntryType } from '@/lib/classifier';
 import { DEFAULT_TOPIC_ID } from '@/lib/topics';
 import { getTodayDateKey, UI_TEXT } from '@/lib/i18n';
 import {
+  createEphemeralGuestWorkspace,
   deleteCardInCloud,
   deleteTopicInCloud,
   ensureTopicsInitialized,
   loadCloudData,
-  loadLocalData,
   normalizeCard,
   saveLocalData,
   syncWorkspaceToCloud,
@@ -34,6 +35,7 @@ import {
   upsertTopicInCloud,
 } from '@/lib/storage';
 import { AppLanguage, DailyStudyLog, Deck, Flashcard, RatingLevel, Topic } from '@/lib/types';
+import AuthGate from '@/components/AuthGate';
 import StudyView from '@/components/StudyView';
 import LibraryView from '@/components/LibraryView';
 import ImportModal from '@/components/ImportModal';
@@ -48,7 +50,10 @@ export default function HomePage() {
   const [topics, setTopics] = useState<Topic[]>([]);
   const [dailyLogs, setDailyLogs] = useState<Record<string, DailyStudyLog>>({});
   const [selectedTopicId, setSelectedTopicId] = useState<string>('ALL');
+
   const [isHydrated, setIsHydrated] = useState(false);
+  const [isAuthResolved, setIsAuthResolved] = useState(!isFirebaseConfigured);
+  const [isGuest, setIsGuest] = useState(false);
 
   const [lang, setLang] = useState<AppLanguage>('vi');
   const [todayKey, setTodayKey] = useState<string>('');
@@ -61,14 +66,8 @@ export default function HomePage() {
 
   const t = UI_TEXT[lang];
 
-  // Initial load from localStorage, theme, and language preference
+  // Hydrate theme, language, and current date on client mount
   useEffect(() => {
-    const local = loadLocalData();
-    setDecks(local.decks);
-    setCards(local.cards);
-    setTopics(local.topics);
-    setDailyLogs(local.dailyLogs);
-
     const savedTheme = window.localStorage.getItem('anki_nlm_theme');
     const prefersDark =
       savedTheme === 'dark' ||
@@ -84,13 +83,17 @@ export default function HomePage() {
     setIsHydrated(true);
   }, []);
 
-  // Listen to Firebase Auth when configured
+  // Listen to Firebase Auth state
   useEffect(() => {
-    if (!isFirebaseConfigured || !auth) return;
+    if (!isFirebaseConfigured || !auth) {
+      setIsAuthResolved(true);
+      return;
+    }
 
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
+        setIsGuest(false);
         setIsSyncing(true);
         try {
           const cloud = await loadCloudData(nextUser.uid);
@@ -99,11 +102,17 @@ export default function HomePage() {
           setTopics(cloud.topics);
           setDailyLogs(cloud.dailyLogs);
         } catch {
-          // Keep local data if offline
+          // If offline, fall back to fresh sample structure until online
+          const fallback = createEphemeralGuestWorkspace();
+          setDecks(fallback.decks);
+          setCards(fallback.cards);
+          setTopics(fallback.topics);
+          setDailyLogs(fallback.dailyLogs);
         } finally {
           setIsSyncing(false);
         }
       }
+      setIsAuthResolved(true);
     });
 
     return () => unsubscribe();
@@ -122,18 +131,30 @@ export default function HomePage() {
     window.localStorage.setItem('anki_nlm_lang', next);
   };
 
-  const handleSignIn = async () => {
-    if (!auth || !googleProvider) return;
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch {
-      // Ignore popup closed by user
-    }
+  const handleEnterGuest = () => {
+    // Strictly in-memory ephemeral workspace: wiped completely on exit/refresh
+    const guestWorkspace = createEphemeralGuestWorkspace();
+    setDecks(guestWorkspace.decks);
+    setCards(guestWorkspace.cards);
+    setTopics(guestWorkspace.topics);
+    setDailyLogs({});
+    setSelectedTopicId('ALL');
+    setActiveTab('study');
+    setIsGuest(true);
+  };
+
+  const handlePromptSignInFromGuest = () => {
+    setIsGuest(false);
   };
 
   const handleSignOut = async () => {
     if (!auth) return;
     await signOut(auth);
+    setIsGuest(false);
+    setDecks([]);
+    setCards([]);
+    setTopics([]);
+    setDailyLogs({});
   };
 
   const persistAll = useCallback(
@@ -147,9 +168,12 @@ export default function HomePage() {
       setCards(nextCards);
       setTopics(nextTopics);
       setDailyLogs(nextLogs);
-      saveLocalData(nextDecks, nextCards, nextTopics, nextLogs);
+      // NEVER persist to localStorage in Guest Mode — exiting/refreshing wipes everything!
+      if (!isGuest && user) {
+        saveLocalData(nextDecks, nextCards, nextTopics, nextLogs);
+      }
     },
-    []
+    [isGuest, user]
   );
 
   const handleCreateTopic = useCallback(
@@ -168,12 +192,12 @@ export default function HomePage() {
       };
       const nextTopics = [...topics, topic];
       persistAll(decks, cards, nextTopics, dailyLogs);
-      if (user) {
+      if (user && !isGuest) {
         upsertTopicInCloud(user.uid, topic).catch(() => {});
       }
       return topic;
     },
-    [topics, decks, cards, dailyLogs, persistAll, user]
+    [topics, decks, cards, dailyLogs, persistAll, user, isGuest]
   );
 
   const handleRenameTopic = useCallback(
@@ -182,17 +206,15 @@ export default function HomePage() {
       const nextTopics = topics.map((tp) => {
         if (tp.id !== topicId) return tp;
         updatedTopic =
-          lang === 'en'
-            ? { ...tp, nameEn: newName }
-            : { ...tp, nameVi: newName };
+          lang === 'en' ? { ...tp, nameEn: newName } : { ...tp, nameVi: newName };
         return updatedTopic;
       });
       persistAll(decks, cards, nextTopics, dailyLogs);
-      if (user && updatedTopic) {
+      if (user && !isGuest && updatedTopic) {
         upsertTopicInCloud(user.uid, updatedTopic).catch(() => {});
       }
     },
-    [topics, lang, decks, cards, dailyLogs, persistAll, user]
+    [topics, lang, decks, cards, dailyLogs, persistAll, user, isGuest]
   );
 
   const handleDeleteTopic = useCallback(
@@ -209,14 +231,14 @@ export default function HomePage() {
       if (selectedTopicId === topicId) {
         setSelectedTopicId('ALL');
       }
-      if (user) {
+      if (user && !isGuest) {
         deleteTopicInCloud(user.uid, topicId).catch(() => {});
         if (movedCards.length > 0) {
           upsertCardsInCloud(user.uid, movedCards).catch(() => {});
         }
       }
     },
-    [topics, cards, decks, dailyLogs, selectedTopicId, persistAll, user]
+    [topics, cards, decks, dailyLogs, selectedTopicId, persistAll, user, isGuest]
   );
 
   const handleAutoClassifyAll = useCallback(() => {
@@ -243,44 +265,51 @@ export default function HomePage() {
 
     if (changedCards.length > 0) {
       persistAll(decks, nextCards, topics, dailyLogs);
-      if (user) {
+      if (user && !isGuest) {
         upsertCardsInCloud(user.uid, changedCards).catch(() => {});
       }
     }
-  }, [cards, decks, topics, dailyLogs, persistAll, user]);
+  }, [cards, decks, topics, dailyLogs, persistAll, user, isGuest]);
 
   const handleRateCard = useCallback(
     (cardId: string, rating: RatingLevel) => {
       let updatedCard: Flashcard | null = null;
       const nextCards = cards.map((card) => {
         if (card.id !== cardId) return card;
+        if (isGuest) {
+          // Guest Mode: live session rating only (no time-based SRS schedule persisted)
+          updatedCard = { ...card, rating, updatedAt: Date.now() };
+          return updatedCard;
+        }
         const patch = calculateNextReview(card, rating);
         updatedCard = { ...card, ...patch };
         return updatedCard;
       });
 
-      // Record unique cardId into today's daily study log (no duplicate counting!)
-      const todayKey = getTodayDateKey();
-      const existingLog = dailyLogs[todayKey];
-      const existingIds = existingLog?.cardIds || [];
+      // Only track daily unique-word progress for signed-in accounts (disabled in Guest Mode!)
       let nextLogs = dailyLogs;
       let updatedLog: DailyStudyLog | null = null;
 
-      if (!existingIds.includes(cardId)) {
-        updatedLog = {
-          date: todayKey,
-          cardIds: [...existingIds, cardId],
-          updatedAt: Date.now(),
-        };
-        nextLogs = {
-          ...dailyLogs,
-          [todayKey]: updatedLog,
-        };
+      if (!isGuest && user) {
+        const dateKey = getTodayDateKey();
+        const existingLog = dailyLogs[dateKey];
+        const existingIds = existingLog?.cardIds || [];
+        if (!existingIds.includes(cardId)) {
+          updatedLog = {
+            date: dateKey,
+            cardIds: [...existingIds, cardId],
+            updatedAt: Date.now(),
+          };
+          nextLogs = {
+            ...dailyLogs,
+            [dateKey]: updatedLog,
+          };
+        }
       }
 
       persistAll(decks, nextCards, topics, nextLogs);
 
-      if (user) {
+      if (user && !isGuest) {
         if (updatedCard) {
           upsertCardsInCloud(user.uid, [updatedCard]).catch(() => {});
         }
@@ -289,7 +318,7 @@ export default function HomePage() {
         }
       }
     },
-    [cards, dailyLogs, decks, topics, persistAll, user]
+    [cards, dailyLogs, decks, topics, persistAll, user, isGuest]
   );
 
   const handleSaveEditedCard = useCallback(
@@ -297,22 +326,22 @@ export default function HomePage() {
       const nextCards = cards.map((c) => (c.id === updated.id ? updated : c));
       persistAll(decks, nextCards, topics, dailyLogs);
       setEditingCard(null);
-      if (user) {
+      if (user && !isGuest) {
         upsertCardsInCloud(user.uid, [updated]).catch(() => {});
       }
     },
-    [cards, decks, topics, dailyLogs, persistAll, user]
+    [cards, decks, topics, dailyLogs, persistAll, user, isGuest]
   );
 
   const handleDeleteCard = useCallback(
     (cardId: string) => {
       const nextCards = cards.filter((c) => c.id !== cardId);
       persistAll(decks, nextCards, topics, dailyLogs);
-      if (user) {
+      if (user && !isGuest) {
         deleteCardInCloud(user.uid, cardId).catch(() => {});
       }
     },
-    [cards, decks, topics, dailyLogs, persistAll, user]
+    [cards, decks, topics, dailyLogs, persistAll, user, isGuest]
   );
 
   const handleImportCards = useCallback(
@@ -357,11 +386,11 @@ export default function HomePage() {
       setSelectedTopicId(focusTopicId);
       setActiveTab('study');
 
-      if (user && upsertedList.length > 0) {
+      if (user && !isGuest && upsertedList.length > 0) {
         upsertCardsInCloud(user.uid, upsertedList).catch(() => {});
       }
     },
-    [cards, decks, topics, dailyLogs, persistAll, user]
+    [cards, decks, topics, dailyLogs, persistAll, user, isGuest]
   );
 
   const handleRestoreBackup = useCallback(
@@ -373,18 +402,41 @@ export default function HomePage() {
     }) => {
       const nextCards = backup.cards.map(normalizeCard);
       const nextTopics = ensureTopicsInitialized(backup.topics);
-      const nextLogs = backup.dailyLogs || dailyLogs;
+      const nextLogs = isGuest ? {} : backup.dailyLogs || dailyLogs;
       persistAll(backup.decks, nextCards, nextTopics, nextLogs);
-      if (user) {
+      if (user && !isGuest) {
         syncWorkspaceToCloud(user.uid, backup.decks, nextCards, nextTopics, nextLogs).catch(
           () => {}
         );
       }
     },
-    [dailyLogs, persistAll, user]
+    [dailyLogs, persistAll, user, isGuest]
   );
 
-  const todayUniqueCount = todayKey ? dailyLogs[todayKey]?.cardIds?.length || 0 : 0;
+  // Loading state while checking auth session
+  if (!isHydrated || !isAuthResolved) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f8f7f4] dark:bg-[#0f1115] text-stone-400">
+        <Loader2 className="w-6 h-6 animate-spin" />
+      </div>
+    );
+  }
+
+  // Auth Gate: show Sign-in / Register / Continue as Guest screen when not signed in and not in Guest Mode
+  if (!user && !isGuest) {
+    return (
+      <AuthGate
+        lang={lang}
+        isDark={isDark}
+        onToggleLang={toggleLanguage}
+        onToggleTheme={toggleTheme}
+        onContinueAsGuest={handleEnterGuest}
+      />
+    );
+  }
+
+  const todayUniqueCount =
+    !isGuest && todayKey ? dailyLogs[todayKey]?.cardIds?.length || 0 : 0;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -419,7 +471,7 @@ export default function HomePage() {
             >
               <BookOpenCheck className="w-4 h-4" />
               <span>{t.tabStudy}</span>
-              {todayUniqueCount > 0 && (
+              {!isGuest && todayUniqueCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold">
                   {todayUniqueCount}
                 </span>
@@ -452,7 +504,6 @@ export default function HomePage() {
               <span className="hidden sm:inline">{t.btnImport}</span>
             </button>
 
-            {/* VI / EN Language Switcher */}
             <button
               type="button"
               onClick={toggleLanguage}
@@ -472,61 +523,75 @@ export default function HomePage() {
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {isFirebaseConfigured ? (
-              user ? (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  title={user.email || 'Cloud Sync'}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
-                >
-                  {isSyncing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Cloud className="w-3.5 h-3.5" />
-                  )}
-                  <span className="hidden md:inline max-w-[90px] truncate">
-                    {user.displayName || 'Cloud'}
-                  </span>
-                  <LogOut className="w-3.5 h-3.5 opacity-70" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSignIn}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-700 dark:text-stone-200 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">{t.signInGoogle}</span>
-                </button>
-              )
+            {user ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={user.email || 'Cloud Sync'}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+              >
+                {isSyncing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden md:inline max-w-[90px] truncate">
+                  {user.displayName || user.email?.split('@')[0] || 'Cloud'}
+                </span>
+                <LogOut className="w-3.5 h-3.5 opacity-70" />
+              </button>
             ) : (
-              <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#181b22] text-stone-500 dark:text-stone-400 text-xs font-medium">
-                <HardDrive className="w-3.5 h-3.5" />
-                <span>{t.localMode}</span>
-              </span>
+              <button
+                type="button"
+                onClick={handlePromptSignInFromGuest}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+              >
+                <UserX className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Guest</span>
+                <LogIn className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
         </div>
       </header>
 
+      {/* Prominent Ephemeral Guest Warning Banner */}
+      {isGuest && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200/90 dark:border-amber-900/60">
+          <div className="max-w-6xl mx-auto px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start sm:items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+              <span>
+                <strong>{t.guestBannerTitle}:</strong> {t.guestBannerDesc}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handlePromptSignInFromGuest}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shrink-0 self-start sm:self-auto shadow-sm"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{t.guestSignInCta}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="flex-1">
-        {!isHydrated ? (
-          <div className="flex items-center justify-center py-24 text-stone-400">
-            <Loader2 className="w-6 h-6 animate-spin" />
-          </div>
-        ) : activeTab === 'study' ? (
+        {activeTab === 'study' ? (
           <StudyView
             topics={topics}
             cards={cards}
             dailyLogs={dailyLogs}
             lang={lang}
+            isGuest={isGuest}
             selectedTopicId={selectedTopicId}
             onSelectTopic={setSelectedTopicId}
             onRateCard={handleRateCard}
             onEditCard={(card) => setEditingCard(card)}
             onOpenImport={() => setIsImportOpen(true)}
+            onPromptSignIn={handlePromptSignInFromGuest}
             isModalOpen={isImportOpen || Boolean(editingCard)}
           />
         ) : (

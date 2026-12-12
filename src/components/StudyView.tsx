@@ -12,6 +12,8 @@ import {
   ArrowRight,
   Tag,
   Repeat,
+  Lock,
+  LogIn,
 } from 'lucide-react';
 import {
   AppLanguage,
@@ -33,11 +35,13 @@ interface StudyViewProps {
   cards: Flashcard[];
   dailyLogs: Record<string, DailyStudyLog>;
   lang: AppLanguage;
+  isGuest: boolean;
   selectedTopicId: string;
   onSelectTopic: (topicId: string) => void;
   onRateCard: (cardId: string, rating: RatingLevel) => void;
   onEditCard: (card: Flashcard) => void;
   onOpenImport: () => void;
+  onPromptSignIn: () => void;
   isModalOpen: boolean;
 }
 
@@ -92,11 +96,13 @@ export default function StudyView({
   cards,
   dailyLogs,
   lang,
+  isGuest,
   selectedTopicId,
   onSelectTopic,
   onRateCard,
   onEditCard,
   onOpenImport,
+  onPromptSignIn,
   isModalOpen,
 }: StudyViewProps) {
   const t = UI_TEXT[lang];
@@ -611,7 +617,11 @@ export default function StudyView({
               <RatingButton
                 shortcut="2"
                 label={t.rateSomewhat}
-                sublabel={`${t.reviewIn} ${formatIntervalLabel(currentCard, 'somewhat')}`}
+                sublabel={
+                  isGuest
+                    ? t.guestSessionOnly
+                    : `${t.reviewIn} ${formatIntervalLabel(currentCard, 'somewhat')}`
+                }
                 isSuggested={suggestedRating === 'somewhat'}
                 suggestedPrefix={t.suggested}
                 cefr={currentCard.cefr}
@@ -622,7 +632,11 @@ export default function StudyView({
               <RatingButton
                 shortcut="3"
                 label={t.rateMastered}
-                sublabel={`${t.reviewIn} ${formatIntervalLabel(currentCard, 'mastered')}`}
+                sublabel={
+                  isGuest
+                    ? t.guestSessionOnly
+                    : `${t.reviewIn} ${formatIntervalLabel(currentCard, 'mastered')}`
+                }
                 isSuggested={suggestedRating === 'mastered'}
                 suggestedPrefix={t.suggested}
                 cefr={currentCard.cefr}
@@ -641,8 +655,34 @@ export default function StudyView({
         </div>
       )}
 
-      {/* Daily Learning Progress Board (replaces "Due" mode!) */}
-      <DailyProgressBoard dailyLogs={dailyLogs} lang={lang} />
+      {/* Daily Learning Progress Board (disabled & locked in Guest Mode!) */}
+      {isGuest ? (
+        <section className="max-w-2xl mx-auto rounded-3xl bg-stone-100/80 dark:bg-[#151820] border border-dashed border-stone-300 dark:border-stone-700 p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-stone-800 dark:text-stone-100">
+                {t.guestLockedDailyTitle}
+              </h3>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 leading-relaxed">
+                {t.guestLockedDailyDesc}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onPromptSignIn}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0 shadow-sm"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>{t.guestSignInCta}</span>
+          </button>
+        </section>
+      ) : (
+        <DailyProgressBoard dailyLogs={dailyLogs} lang={lang} />
+      )}
     </div>
   );
 }

@@ -45,6 +45,15 @@ export const UI_TEXT = {
     progressNeedsWork: 'Cần ôn thêm',
     studyAgainBtn: 'Học lượt mới',
     addMoreWordsBtn: 'Thêm từ mới',
+    // Guest Mode
+    guestBannerTitle: 'Chế độ Khách (Không lưu dữ liệu)',
+    guestBannerDesc:
+      'Mọi từ bạn thêm và lượt ôn tập sẽ bị XOÁ SẠCH khi thoát hoặc tải lại trang. Tiến trình học theo thời gian đã bị khoá.',
+    guestSignInCta: 'Đăng nhập để lưu',
+    guestLockedDailyTitle: 'Bảng tiến trình học tập theo ngày đã bị khoá ở chế độ Khách',
+    guestLockedDailyDesc:
+      'Đăng nhập bằng Google hoặc Email để lưu số từ khác nhau đã ôn mỗi ngày, chuỗi ngày học (streak) và đồng bộ giữa máy tính với điện thoại.',
+    guestSessionOnly: 'Chỉ ôn trực tiếp (Guest)',
     // Daily Progress Board
     dailyBoardTitle: 'Tiến trình học tập mỗi ngày',
     dailyBoardSub: 'Đếm số từ vựng khác nhau đã ôn mỗi ngày (không tính lượt lặp lại)',
@@ -157,6 +166,15 @@ export const UI_TEXT = {
     progressNeedsWork: 'Needs Review',
     studyAgainBtn: 'Start New Session',
     addMoreWordsBtn: 'Add More Words',
+    // Guest Mode
+    guestBannerTitle: 'Guest Mode (No Data Saved)',
+    guestBannerDesc:
+      'All added words and review progress will be WIPED when you leave or refresh. Time-based progress tracking is disabled.',
+    guestSignInCta: 'Sign in to save',
+    guestLockedDailyTitle: 'Daily progress tracking is disabled in Guest Mode',
+    guestLockedDailyDesc:
+      'Sign in with Google or Email to track distinct words studied each day, build streaks, and sync across desktop and mobile.',
+    guestSessionOnly: 'Session only (Guest)',
     // Daily Progress Board
     dailyBoardTitle: 'Daily Learning Progress',
     dailyBoardSub: 'Counts distinct vocabulary items reviewed each day (excluding repeats)',

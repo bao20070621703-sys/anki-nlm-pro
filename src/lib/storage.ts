@@ -63,6 +63,16 @@ export function ensureTopicsInitialized(rawTopics?: Topic[]): Topic[] {
   return merged;
 }
 
+export function createEphemeralGuestWorkspace(): WorkspaceData {
+  const now = Date.now();
+  return {
+    decks: createSampleDecks(now),
+    cards: createSampleCards(now),
+    topics: createDefaultTopics(now),
+    dailyLogs: {},
+  };
+}
+
 export function loadLocalData(): WorkspaceData {
   if (typeof window === 'undefined') {
     return { decks: [], cards: [], topics: [], dailyLogs: {} };
