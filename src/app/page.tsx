@@ -63,6 +63,7 @@ export default function HomePage() {
 
   const [user, setUser] = useState<User | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [authRedirectError, setAuthRedirectError] = useState('');
 
   const t = UI_TEXT[lang];
 
@@ -83,43 +84,62 @@ export default function HomePage() {
     setIsHydrated(true);
   }, []);
 
-  // Listen to Firebase Auth state (including redirect sign-in fallback)
+  const hydrateUserWorkspace = useCallback(async (signedInUser: User) => {
+    setUser(signedInUser);
+    setIsGuest(false);
+    setAuthRedirectError('');
+    setIsAuthResolved(true);
+
+    // Seed immediately so the user enters the study screen with zero delay
+    setDecks((prev) => (prev.length > 0 ? prev : createEphemeralGuestWorkspace().decks));
+    setCards((prev) => (prev.length > 0 ? prev : createEphemeralGuestWorkspace().cards));
+    setTopics((prev) => (prev.length > 0 ? prev : createEphemeralGuestWorkspace().topics));
+
+    setIsSyncing(true);
+    try {
+      const cloud = await loadCloudData(signedInUser.uid);
+      setDecks(cloud.decks);
+      setCards(cloud.cards);
+      setTopics(cloud.topics);
+      setDailyLogs(cloud.dailyLogs);
+    } catch {
+      // Keep local/seeded workspace if Firestore rules or network fail
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  // Listen to Firebase Auth state (including any pending redirect sign-in)
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setIsAuthResolved(true);
       return;
     }
 
-    // Complete any pending Google redirect sign-in silently
-    getRedirectResult(auth).catch(() => {});
-
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (nextUser) {
-        setIsGuest(false);
-        setIsSyncing(true);
-        try {
-          const cloud = await loadCloudData(nextUser.uid);
-          setDecks(cloud.decks);
-          setCards(cloud.cards);
-          setTopics(cloud.topics);
-          setDailyLogs(cloud.dailyLogs);
-        } catch {
-          // If offline, fall back to fresh sample structure until online
-          const fallback = createEphemeralGuestWorkspace();
-          setDecks(fallback.decks);
-          setCards(fallback.cards);
-          setTopics(fallback.topics);
-          setDailyLogs(fallback.dailyLogs);
-        } finally {
-          setIsSyncing(false);
+    getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          hydrateUserWorkspace(res.user);
         }
+      })
+      .catch((err: unknown) => {
+        const code = (err as { code?: string })?.code;
+        if (code && code !== 'auth/popup-closed-by-user') {
+          setAuthRedirectError(`Đăng nhập Google thất bại (${code}).`);
+        }
+      });
+
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      if (nextUser) {
+        hydrateUserWorkspace(nextUser);
+      } else {
+        setUser(null);
+        setIsAuthResolved(true);
       }
-      setIsAuthResolved(true);
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [hydrateUserWorkspace]);
 
   const toggleTheme = () => {
     const next = !isDark;
@@ -431,8 +451,10 @@ export default function HomePage() {
       <AuthGate
         lang={lang}
         isDark={isDark}
+        initialError={authRedirectError}
         onToggleLang={toggleLanguage}
         onToggleTheme={toggleTheme}
+        onAuthSuccess={hydrateUserWorkspace}
         onContinueAsGuest={handleEnterGuest}
       />
     );

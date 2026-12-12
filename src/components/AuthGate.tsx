@@ -17,7 +17,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signInWithRedirect,
+  User,
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
 import { AppLanguage } from '@/lib/types';
@@ -25,16 +25,20 @@ import { AppLanguage } from '@/lib/types';
 interface AuthGateProps {
   lang: AppLanguage;
   isDark: boolean;
+  initialError?: string;
   onToggleLang: () => void;
   onToggleTheme: () => void;
+  onAuthSuccess: (user: User) => void;
   onContinueAsGuest: () => void;
 }
 
 export default function AuthGate({
   lang,
   isDark,
+  initialError,
   onToggleLang,
   onToggleTheme,
+  onAuthSuccess,
   onContinueAsGuest,
 }: AuthGateProps) {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -42,7 +46,7 @@ export default function AuthGate({
   const [password, setPassword] = useState('');
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [loadingEmail, setLoadingEmail] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState(initialError || '');
 
   const isEn = lang === 'en';
 
@@ -76,6 +80,10 @@ export default function AuthGate({
         return isEn
           ? 'Network error. Please check your connection and try again.'
           : 'Lỗi kết nối mạng. Vui lòng kiểm tra Internet và thử lại.';
+      case 'auth/popup-blocked':
+        return isEn
+          ? 'Your browser blocked the Google sign-in popup. Please allow popups for this site and click again (or sign in with Email below).'
+          : 'Trình duyệt đang chặn cửa sổ popup đăng nhập Google. Hãy cho phép popup cho trang này rồi bấm lại (hoặc đăng nhập bằng Email ngay bên dưới).';
       case 'auth/popup-closed-by-user':
       case 'auth/cancelled-popup-request':
         return '';
@@ -100,30 +108,15 @@ export default function AuthGate({
     setLoadingGoogle(true);
     setErrorMsg('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred?.user) {
+        onAuthSuccess(cred.user);
+      }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
       const message = (err as { message?: string })?.message;
-
-      // Fallback to redirect flow if popup is blocked or unsupported by browser/COOP
-      if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment' ||
-        code === 'auth/internal-error'
-      ) {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr: unknown) {
-          const rCode = (redirectErr as { code?: string })?.code;
-          const rMsg = (redirectErr as { message?: string })?.message;
-          const formatted = formatFirebaseError(rCode, rMsg);
-          if (formatted) setErrorMsg(formatted);
-        }
-      } else {
-        const formatted = formatFirebaseError(code, message);
-        if (formatted) setErrorMsg(formatted);
-      }
+      const formatted = formatFirebaseError(code, message);
+      if (formatted) setErrorMsg(formatted);
     } finally {
       setLoadingGoogle(false);
     }
@@ -142,10 +135,12 @@ export default function AuthGate({
     setLoadingEmail(true);
     setErrorMsg('');
     try {
-      if (authMode === 'login') {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
-      } else {
-        await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cred =
+        authMode === 'login'
+          ? await signInWithEmailAndPassword(auth, email.trim(), password)
+          : await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (cred?.user) {
+        onAuthSuccess(cred.user);
       }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code;
