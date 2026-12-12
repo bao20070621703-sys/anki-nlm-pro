@@ -5,6 +5,7 @@ import { Volume2, ExternalLink, Pencil, RotateCw, BookOpen, FolderOpen } from 'l
 import { AppLanguage, Flashcard } from '@/lib/types';
 import { getCefrBadgeClasses } from '@/lib/srs';
 import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
+import { sanitizeExternalUrl } from '@/lib/security';
 
 interface Flashcard3DProps {
   card: Flashcard;
@@ -297,7 +298,7 @@ export default function Flashcard3D({
           {/* Footer: Cambridge link */}
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-stone-100 dark:border-stone-800">
             <a
-              href={card.cambridgeUrl}
+              href={sanitizeExternalUrl(card.cambridgeUrl, 'https://dictionary.cambridge.org')}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}

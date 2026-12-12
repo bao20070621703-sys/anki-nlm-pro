@@ -341,7 +341,35 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
   return merged;
 }
 
+const RATE_WINDOW_MS = 60_000;
+const MAX_REQUESTS_PER_WINDOW = 30;
+const ipHits = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(request: NextRequest): boolean {
+  const ip =
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
+    'unknown';
+  const now = Date.now();
+  const rec = ipHits.get(ip);
+  if (!rec || now > rec.resetAt) {
+    ipHits.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return true;
+  }
+  if (rec.count >= MAX_REQUESTS_PER_WINDOW) {
+    return false;
+  }
+  rec.count += 1;
+  return true;
+}
+
 export async function POST(request: NextRequest) {
+  if (!checkRateLimit(request)) {
+    return NextResponse.json(
+      { error: 'Quá nhiều yêu cầu tra cứu. Vui lòng thử lại sau 1 phút.' },
+      { status: 429 }
+    );
+  }
   try {
     const body = await request.json();
     const rawEntries: ParsedEntry[] = Array.isArray(body?.entries) ? body.entries : [];
@@ -351,7 +379,13 @@ export async function POST(request: NextRequest) {
     }
 
     const sanitized = rawEntries
-      .filter((item) => item && typeof item.word === 'string' && item.word.trim().length > 0)
+      .filter(
+        (item) =>
+          item &&
+          typeof item.word === 'string' &&
+          item.word.trim().length > 0 &&
+          item.word.trim().length <= 150
+      )
       .slice(0, 100);
 
     const results: ParsedEntry[] = [];

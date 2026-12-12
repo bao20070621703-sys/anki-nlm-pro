@@ -8,14 +8,21 @@ import {
 } from 'firebase/firestore';
 import { classifyTopic, detectEntryType } from './classifier';
 import { db } from './firebase';
+import { buildCambridgeUrl } from './parser';
 import { createSampleCards, createSampleDecks } from './sampleData';
+import { sanitizeExternalUrl } from './security';
 import { createDefaultTopics } from './topics';
 import { DailyStudyLog, Deck, Flashcard, Topic } from './types';
 
-const DECKS_STORAGE_KEY = 'anki_nlm_decks_v1';
-const CARDS_STORAGE_KEY = 'anki_nlm_cards_v1';
-const TOPICS_STORAGE_KEY = 'anki_nlm_topics_v1';
-const DAILY_LOGS_STORAGE_KEY = 'anki_nlm_daily_logs_v1';
+function userStorageKeys(uid: string) {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  return {
+    decks: `anki_nlm_v2_${safeUid}_decks`,
+    cards: `anki_nlm_v2_${safeUid}_cards`,
+    topics: `anki_nlm_v2_${safeUid}_topics`,
+    logs: `anki_nlm_v2_${safeUid}_daily_logs`,
+  };
+}
 
 export interface WorkspaceData {
   decks: Deck[];
@@ -25,7 +32,7 @@ export interface WorkspaceData {
 }
 
 /**
- * Ensures any older card lacking `topicId` or `entryType` is seamlessly migrated.
+ * Ensures any card has valid topicId, entryType, and sanitized http/https URLs.
  */
 export function normalizeCard(raw: Flashcard): Flashcard {
   const entryType =
@@ -40,10 +47,13 @@ export function normalizeCard(raw: Flashcard): Flashcard {
       partOfSpeech: raw.partOfSpeech,
       entryType,
     });
+
   return {
     ...raw,
     entryType,
     topicId,
+    cambridgeUrl: sanitizeExternalUrl(raw.cambridgeUrl, buildCambridgeUrl(raw.word)),
+    audioUrl: sanitizeExternalUrl(raw.audioUrl, ''),
   };
 }
 
@@ -52,7 +62,6 @@ export function ensureTopicsInitialized(rawTopics?: Topic[]): Topic[] {
   if (!Array.isArray(rawTopics) || rawTopics.length === 0) {
     return defaults;
   }
-  // Keep user's existing topics (including renamed ones) and append any missing default topics
   const existingIds = new Set(rawTopics.map((t) => t.id));
   const merged = [...rawTopics];
   for (const def of defaults) {
@@ -73,74 +82,52 @@ export function createEphemeralGuestWorkspace(): WorkspaceData {
   };
 }
 
-export function loadLocalData(): WorkspaceData {
-  if (typeof window === 'undefined') {
-    return { decks: [], cards: [], topics: [], dailyLogs: {} };
-  }
-
-  try {
-    const rawDecks = window.localStorage.getItem(DECKS_STORAGE_KEY);
-    const rawCards = window.localStorage.getItem(CARDS_STORAGE_KEY);
-    const rawTopics = window.localStorage.getItem(TOPICS_STORAGE_KEY);
-    const rawLogs = window.localStorage.getItem(DAILY_LOGS_STORAGE_KEY);
-
-    if (!rawDecks || !rawCards) {
-      const now = Date.now();
-      const decks = createSampleDecks(now);
-      const cards = createSampleCards(now);
-      const topics = createDefaultTopics(now);
-      const dailyLogs: Record<string, DailyStudyLog> = {};
-      saveLocalData(decks, cards, topics, dailyLogs);
-      return { decks, cards, topics, dailyLogs };
-    }
-
-    const decks = JSON.parse(rawDecks) as Deck[];
-    const parsedCards = JSON.parse(rawCards) as Flashcard[];
-    const parsedTopics = rawTopics ? (JSON.parse(rawTopics) as Topic[]) : undefined;
-    const parsedLogs = rawLogs ? (JSON.parse(rawLogs) as Record<string, DailyStudyLog>) : {};
-
-    const normalizedCards = Array.isArray(parsedCards)
-      ? parsedCards.map(normalizeCard)
-      : createSampleCards();
-    const topics = ensureTopicsInitialized(parsedTopics);
-    const dailyLogs = parsedLogs && typeof parsedLogs === 'object' ? parsedLogs : {};
-
-    return {
-      decks: Array.isArray(decks) ? decks : createSampleDecks(),
-      cards: normalizedCards,
-      topics,
-      dailyLogs,
-    };
-  } catch {
-    const now = Date.now();
-    return {
-      decks: createSampleDecks(now),
-      cards: createSampleCards(now),
-      topics: createDefaultTopics(now),
-      dailyLogs: {},
-    };
-  }
-}
-
-export function saveLocalData(
+/**
+ * Saves cached workspace strictly scoped to a specific authenticated UID
+ * so different accounts on the same browser can never read each other's data.
+ */
+export function saveUserLocalCache(
+  uid: string,
   decks: Deck[],
   cards: Flashcard[],
   topics: Topic[],
   dailyLogs: Record<string, DailyStudyLog>
 ): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !uid) return;
   try {
-    window.localStorage.setItem(DECKS_STORAGE_KEY, JSON.stringify(decks));
-    window.localStorage.setItem(CARDS_STORAGE_KEY, JSON.stringify(cards));
-    window.localStorage.setItem(TOPICS_STORAGE_KEY, JSON.stringify(topics));
-    window.localStorage.setItem(DAILY_LOGS_STORAGE_KEY, JSON.stringify(dailyLogs));
+    const keys = userStorageKeys(uid);
+    window.localStorage.setItem(keys.decks, JSON.stringify(decks));
+    window.localStorage.setItem(keys.cards, JSON.stringify(cards));
+    window.localStorage.setItem(keys.topics, JSON.stringify(topics));
+    window.localStorage.setItem(keys.logs, JSON.stringify(dailyLogs));
   } catch {
     // Ignore quota errors cleanly
   }
 }
 
+export function clearUserLocalCache(uid?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    // Clean up any legacy unscoped keys as well
+    window.localStorage.removeItem('anki_nlm_decks_v1');
+    window.localStorage.removeItem('anki_nlm_cards_v1');
+    window.localStorage.removeItem('anki_nlm_topics_v1');
+    window.localStorage.removeItem('anki_nlm_daily_logs_v1');
+
+    if (uid) {
+      const keys = userStorageKeys(uid);
+      window.localStorage.removeItem(keys.decks);
+      window.localStorage.removeItem(keys.cards);
+      window.localStorage.removeItem(keys.topics);
+      window.localStorage.removeItem(keys.logs);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function loadCloudData(uid: string): Promise<WorkspaceData> {
-  if (!db) return loadLocalData();
+  if (!db) return createEphemeralGuestWorkspace();
 
   const [decksSnap, cardsSnap, topicsSnap, logsSnap] = await Promise.all([
     getDocs(collection(db, 'users', uid, 'decks')),
@@ -164,13 +151,15 @@ export async function loadCloudData(uid: string): Promise<WorkspaceData> {
     }
   }
 
+  // Brand-new account: seed with clean sample data only (NEVER read another user's localStorage!)
   if (decks.length === 0 && cards.length === 0) {
-    const local = loadLocalData();
-    await syncWorkspaceToCloud(uid, local.decks, local.cards, local.topics, local.dailyLogs);
-    return local;
+    const fresh = createEphemeralGuestWorkspace();
+    await syncWorkspaceToCloud(uid, fresh.decks, fresh.cards, fresh.topics, fresh.dailyLogs);
+    saveUserLocalCache(uid, fresh.decks, fresh.cards, fresh.topics, fresh.dailyLogs);
+    return fresh;
   }
 
-  saveLocalData(decks, cards, topics, dailyLogs);
+  saveUserLocalCache(uid, decks, cards, topics, dailyLogs);
   return { decks, cards, topics, dailyLogs };
 }
 

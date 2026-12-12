@@ -22,6 +22,7 @@ import { AppLanguage, CefrLevel, DailyStudyLog, Deck, EntryType, Flashcard, Topi
 import { getCefrBadgeClasses } from '@/lib/srs';
 import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
 import { getTopicDescription, getTopicName } from '@/lib/topics';
+import { sanitizeExternalUrl } from '@/lib/security';
 import { playWordAudio } from './Flashcard3D';
 
 interface LibraryViewProps {
@@ -628,7 +629,7 @@ export default function LibraryView({
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <a
-                      href={card.cambridgeUrl}
+                      href={sanitizeExternalUrl(card.cambridgeUrl, 'https://dictionary.cambridge.org')}
                       target="_blank"
                       rel="noopener noreferrer"
                       title={t.openCambridge}

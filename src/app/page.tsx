@@ -22,13 +22,14 @@ import { classifyTopic, detectEntryType } from '@/lib/classifier';
 import { DEFAULT_TOPIC_ID } from '@/lib/topics';
 import { getTodayDateKey, UI_TEXT } from '@/lib/i18n';
 import {
+  clearUserLocalCache,
   createEphemeralGuestWorkspace,
   deleteCardInCloud,
   deleteTopicInCloud,
   ensureTopicsInitialized,
   loadCloudData,
   normalizeCard,
-  saveLocalData,
+  saveUserLocalCache,
   syncWorkspaceToCloud,
   upsertCardsInCloud,
   upsertDailyLogInCloud,
@@ -172,8 +173,11 @@ export default function HomePage() {
   };
 
   const handleSignOut = async () => {
-    if (!auth) return;
-    await signOut(auth);
+    const previousUid = user?.uid;
+    if (auth) {
+      await signOut(auth);
+    }
+    clearUserLocalCache(previousUid);
     setIsGuest(false);
     setDecks([]);
     setCards([]);
@@ -192,9 +196,9 @@ export default function HomePage() {
       setCards(nextCards);
       setTopics(nextTopics);
       setDailyLogs(nextLogs);
-      // NEVER persist to localStorage in Guest Mode — exiting/refreshing wipes everything!
+      // Scope local cache strictly to authenticated UID; NEVER persist in Guest Mode
       if (!isGuest && user) {
-        saveLocalData(nextDecks, nextCards, nextTopics, nextLogs);
+        saveUserLocalCache(user.uid, nextDecks, nextCards, nextTopics, nextLogs);
       }
     },
     [isGuest, user]

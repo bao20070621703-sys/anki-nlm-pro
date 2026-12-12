@@ -12,14 +12,18 @@ import {
   Sun,
   Loader2,
   ArrowRight,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   User,
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
+import { validateStrongPassword } from '@/lib/security';
 import { AppLanguage } from '@/lib/types';
 import BrandLogo from './BrandLogo';
 
@@ -45,9 +49,11 @@ export default function AuthGate({
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [loadingEmail, setLoadingEmail] = useState(false);
   const [errorMsg, setErrorMsg] = useState(initialError || '');
+  const [infoMsg, setInfoMsg] = useState('');
 
   const isEn = lang === 'en';
 
@@ -81,6 +87,14 @@ export default function AuthGate({
         return isEn
           ? 'Network error. Please check your connection and try again.'
           : 'Lỗi kết nối mạng. Vui lòng kiểm tra Internet và thử lại.';
+      case 'auth/too-many-requests':
+        return isEn
+          ? 'Too many failed attempts. Please wait a few minutes before trying again.'
+          : 'Bạn đã thử quá nhiều lần. Vui lòng đợi vài phút rồi thử lại để bảo vệ tài khoản.';
+      case 'auth/user-disabled':
+        return isEn
+          ? 'This account has been disabled.'
+          : 'Tài khoản này đã bị tạm khoá.';
       case 'auth/popup-blocked':
         return isEn
           ? 'Your browser blocked the Google sign-in popup. Please allow popups for this site and click again (or sign in with Email below).'
@@ -135,6 +149,17 @@ export default function AuthGate({
     }
     setLoadingEmail(true);
     setErrorMsg('');
+    setInfoMsg('');
+
+    if (authMode === 'register') {
+      const check = validateStrongPassword(password);
+      if (!check.valid) {
+        setErrorMsg(isEn ? check.reasonEn : check.reasonVi);
+        setLoadingEmail(false);
+        return;
+      }
+    }
+
     try {
       const cred =
         authMode === 'login'
@@ -151,6 +176,31 @@ export default function AuthGate({
     } finally {
       setLoadingEmail(false);
     }
+  };
+
+  const handlePasswordReset = async () => {
+    if (!auth) return;
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setErrorMsg(
+        isEn
+          ? 'Enter your email address first, then click Forgot password.'
+          : 'Hãy nhập địa chỉ email của bạn trước rồi bấm Quên mật khẩu.'
+      );
+      return;
+    }
+    setErrorMsg('');
+    setInfoMsg('');
+    try {
+      await sendPasswordResetEmail(auth, trimmed);
+    } catch {
+      // Anti-enumeration: always return the same generic message regardless of whether the email exists
+    }
+    setInfoMsg(
+      isEn
+        ? 'If an account exists for this email, a password reset link has been sent.'
+        : 'Nếu email này đã đăng ký tài khoản, liên kết đặt lại mật khẩu đã được gửi tới hộp thư của bạn.'
+    );
   };
 
   return (
@@ -298,15 +348,50 @@ export default function AuthGate({
               <div className="relative">
                 <Lock className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
-                  minLength={6}
+                  minLength={authMode === 'register' ? 8 : 6}
+                  autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isEn ? 'Password (min 6 chars)' : 'Mật khẩu (tối thiểu 6 ký tự)'}
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  placeholder={
+                    authMode === 'register'
+                      ? isEn
+                        ? 'Password (8+ chars, letters & numbers)'
+                        : 'Mật khẩu (từ 8 ký tự, gồm chữ & số)'
+                      : isEn
+                        ? 'Password'
+                        : 'Mật khẩu'
+                  }
+                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
+
+              {authMode === 'login' && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handlePasswordReset}
+                    className="text-xs font-semibold text-teal-700 hover:text-teal-600 dark:text-teal-400"
+                  >
+                    {isEn ? 'Forgot password?' : 'Quên mật khẩu?'}
+                  </button>
+                </div>
+              )}
+
+              {infoMsg && (
+                <p className="text-xs font-medium text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-900/50 rounded-xl px-3.5 py-2.5 leading-relaxed">
+                  {infoMsg}
+                </p>
+              )}
 
               {errorMsg && (
                 <p className="text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 rounded-xl px-3.5 py-2.5 leading-relaxed">
