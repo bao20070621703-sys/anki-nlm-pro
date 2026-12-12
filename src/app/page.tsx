@@ -25,6 +25,7 @@ import {
   clearUserLocalCache,
   createEphemeralGuestWorkspace,
   deleteCardInCloud,
+  deleteCardsInCloud,
   deleteTopicInCloud,
   ensureTopicsInitialized,
   loadCloudData,
@@ -373,6 +374,19 @@ export default function HomePage() {
     [cards, decks, topics, dailyLogs, persistAll, user, isGuest]
   );
 
+  const handleDeleteCards = useCallback(
+    (cardIds: string[]) => {
+      if (cardIds.length === 0) return;
+      const removeSet = new Set(cardIds);
+      const nextCards = cards.filter((c) => !removeSet.has(c.id));
+      persistAll(decks, nextCards, topics, dailyLogs);
+      if (user && !isGuest) {
+        deleteCardsInCloud(user.uid, cardIds).catch(() => {});
+      }
+    },
+    [cards, decks, topics, dailyLogs, persistAll, user, isGuest]
+  );
+
   const handleImportCards = useCallback(
     (incomingCards: Flashcard[], focusTopicId: string | 'ALL') => {
       const existingWordSet = new Set(cards.map((c) => c.word.trim().toLowerCase()));
@@ -622,6 +636,7 @@ export default function HomePage() {
             }}
             onEditCard={(card) => setEditingCard(card)}
             onDeleteCard={handleDeleteCard}
+            onDeleteCards={handleDeleteCards}
             onOpenImport={() => setIsImportOpen(true)}
             onRestoreBackup={handleRestoreBackup}
           />

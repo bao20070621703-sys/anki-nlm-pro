@@ -17,12 +17,15 @@ import {
   Sparkles,
   Play,
   LayoutGrid,
+  CheckSquare,
+  Square,
+  Wand2,
 } from 'lucide-react';
 import { AppLanguage, CefrLevel, DailyStudyLog, Deck, EntryType, Flashcard, Topic } from '@/lib/types';
 import { getCefrBadgeClasses } from '@/lib/srs';
 import { getEntryTypeBadgeClasses, UI_TEXT } from '@/lib/i18n';
 import { getTopicDescription, getTopicName } from '@/lib/topics';
-import { sanitizeExternalUrl } from '@/lib/security';
+import { isMalformedCardWord, sanitizeExternalUrl } from '@/lib/security';
 import { playWordAudio } from './Flashcard3D';
 
 interface LibraryViewProps {
@@ -38,6 +41,7 @@ interface LibraryViewProps {
   onStudyTopic: (topicId: string) => void;
   onEditCard: (card: Flashcard) => void;
   onDeleteCard: (cardId: string) => void;
+  onDeleteCards: (cardIds: string[]) => void;
   onOpenImport: () => void;
   onRestoreBackup: (data: {
     decks: Deck[];
@@ -60,6 +64,7 @@ export default function LibraryView({
   onStudyTopic,
   onEditCard,
   onDeleteCard,
+  onDeleteCards,
   onOpenImport,
   onRestoreBackup,
 }: LibraryViewProps) {
@@ -76,7 +81,50 @@ export default function LibraryView({
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null);
   const [editingTopicName, setEditingTopicName] = useState('');
   const [classifyNotice, setClassifyNotice] = useState('');
+  const [isSelectMode, setIsSelectMode] = useState(false);
+  const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const malformedCards = useMemo(
+    () => cards.filter((c) => isMalformedCardWord(c.word)),
+    [cards]
+  );
+
+  const toggleSelectCard = (cardId: string) => {
+    setSelectedCardIds((prev) =>
+      prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
+    );
+  };
+
+  const handleCleanMalformed = () => {
+    if (malformedCards.length === 0) return;
+    const msg =
+      lang === 'en'
+        ? `Delete ${malformedCards.length} malformed/corrupted card(s) automatically?`
+        : `Tự động xóa ${malformedCards.length} thẻ bị lỗi định dạng (chứa ghi chú/URL/tiếng Việt trong ô từ)?`;
+    if (window.confirm(msg)) {
+      onDeleteCards(malformedCards.map((c) => c.id));
+      const doneMsg =
+        lang === 'en'
+          ? `Cleaned ${malformedCards.length} malformed card(s).`
+          : `Đã dọn sạch ${malformedCards.length} thẻ bị lỗi.`;
+      setClassifyNotice(doneMsg);
+      window.setTimeout(() => setClassifyNotice((prev) => (prev === doneMsg ? '' : prev)), 4000);
+    }
+  };
+
+  const handleBulkDeleteSelected = () => {
+    if (selectedCardIds.length === 0) return;
+    const msg =
+      lang === 'en'
+        ? `Delete ${selectedCardIds.length} selected card(s)?`
+        : `Xóa ${selectedCardIds.length} thẻ đã chọn?`;
+    if (window.confirm(msg)) {
+      onDeleteCards(selectedCardIds);
+      setSelectedCardIds([]);
+      setIsSelectMode(false);
+    }
+  };
 
   const handleTriggerAutoClassify = () => {
     const result = onAutoClassifyAll();
@@ -194,6 +242,21 @@ export default function LibraryView({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {malformedCards.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCleanMalformed}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'en'
+                    ? `Clean ${malformedCards.length} Broken`
+                    : `Dọn nhanh ${malformedCards.length} thẻ lỗi`}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleTriggerAutoClassify}
@@ -471,7 +534,36 @@ export default function LibraryView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {malformedCards.length > 0 && (
+            <button
+              type="button"
+              onClick={handleCleanMalformed}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-sm"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'en'
+                  ? `Clean ${malformedCards.length} Broken`
+                  : `Dọn ${malformedCards.length} thẻ lỗi`}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setIsSelectMode((prev) => !prev);
+              setSelectedCardIds([]);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+              isSelectMode
+                ? 'bg-stone-900 text-white border-stone-900 dark:bg-stone-100 dark:text-stone-900'
+                : 'border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-200'
+            }`}
+          >
+            <CheckSquare className="w-3.5 h-3.5" />
+            <span>{isSelectMode ? (lang === 'en' ? 'Done' : 'Xong') : lang === 'en' ? 'Select Multiple' : 'Chọn nhiều'}</span>
+          </button>
           <button
             type="button"
             onClick={() => onStudyTopic(activeTopicObj ? activeTopicObj.id : 'ALL')}
@@ -542,6 +634,46 @@ export default function LibraryView({
         </select>
       </div>
 
+      {/* Multi-select Bulk Action Bar */}
+      {isSelectMode && filteredCards.length > 0 && (
+        <div className="rounded-2xl bg-stone-100 dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSelectedCardIds(filteredCards.map((c) => c.id))}
+              className="px-3 py-1.5 rounded-lg bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-50"
+            >
+              {lang === 'en'
+                ? `Select all visible (${filteredCards.length})`
+                : `Chọn tất cả đang hiện (${filteredCards.length})`}
+            </button>
+            {selectedCardIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedCardIds([])}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-stone-600 dark:text-stone-300 hover:underline"
+              >
+                {lang === 'en' ? 'Clear selection' : 'Bỏ chọn'}
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={selectedCardIds.length === 0}
+            onClick={handleBulkDeleteSelected}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-sm disabled:opacity-40"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'en'
+                ? `Delete Selected (${selectedCardIds.length})`
+                : `Xóa đã chọn (${selectedCardIds.length})`}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Cards List */}
       {filteredCards.length === 0 ? (
         <div className="rounded-3xl bg-white dark:bg-[#181b22] border border-stone-200 dark:border-stone-800 p-10 text-center space-y-3">
@@ -562,14 +694,33 @@ export default function LibraryView({
           {filteredCards.map((card) => {
             const reviewBadge = formatReviewBadge(card);
             const topicOfCard = topics.find((tp) => tp.id === card.topicId);
+            const isSelected = selectedCardIds.includes(card.id);
             return (
               <div
                 key={card.id}
-                className="rounded-2xl bg-white dark:bg-[#181b22] border border-stone-200/80 dark:border-stone-800 p-4 sm:p-5 shadow-sm hover:border-teal-400 dark:hover:border-teal-700 transition-colors"
+                onClick={() => {
+                  if (isSelectMode) toggleSelectCard(card.id);
+                }}
+                className={`rounded-2xl bg-white dark:bg-[#181b22] border p-4 sm:p-5 shadow-sm transition-colors ${
+                  isSelectMode ? 'cursor-pointer' : ''
+                } ${
+                  isSelected
+                    ? 'border-rose-500 ring-2 ring-rose-500/30 dark:border-rose-500'
+                    : 'border-stone-200/80 dark:border-stone-800 hover:border-teal-400 dark:hover:border-teal-700'
+                }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
+                      {isSelectMode && (
+                        <span className="text-rose-600 dark:text-rose-400 shrink-0">
+                          {isSelected ? (
+                            <CheckSquare className="w-5 h-5" />
+                          ) : (
+                            <Square className="w-5 h-5 text-stone-400" />
+                          )}
+                        </span>
+                      )}
                       <h3 className="font-display text-lg font-bold text-stone-900 dark:text-stone-50">
                         {card.word}
                       </h3>

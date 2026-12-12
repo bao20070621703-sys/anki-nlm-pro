@@ -224,6 +224,18 @@ export async function deleteCardInCloud(uid: string, cardId: string): Promise<vo
   await deleteDoc(doc(db, 'users', uid, 'cards', cardId));
 }
 
+export async function deleteCardsInCloud(uid: string, cardIds: string[]): Promise<void> {
+  if (!db || cardIds.length === 0) return;
+  const CHUNK = 400;
+  for (let i = 0; i < cardIds.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const cardId of cardIds.slice(i, i + CHUNK)) {
+      batch.delete(doc(db, 'users', uid, 'cards', cardId));
+    }
+    await batch.commit();
+  }
+}
+
 export async function upsertTopicInCloud(uid: string, topic: Topic): Promise<void> {
   if (!db) return;
   await setDoc(doc(db, 'users', uid, 'topics', topic.id), topic);

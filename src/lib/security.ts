@@ -34,3 +34,27 @@ export function validateStrongPassword(password: string): {
   }
   return { valid: true, reasonVi: '', reasonEn: '' };
 }
+
+const VIETNAMESE_CHAR_REGEX =
+  /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+/**
+ * Detects malformed cards accidentally created from notes/URLs/labels before parser hardening.
+ */
+export function isMalformedCardWord(word: string): boolean {
+  const w = (word || '').trim();
+  if (!w || w.length > 90) return true;
+  if (w.split(/\s+/).length > 9) return true;
+  if (VIETNAMESE_CHAR_REGEX.test(w)) return true;
+  if (/https?:\/\//i.test(w)) return true;
+  if (/^[\(\[]/.test(w)) return true;
+  if (
+    /^(cambridge dictionary|oxford dictionary|simple meaning|english meaning|definition|example|tip|note|mẹo|lưu ý)\b/i.test(
+      w
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
