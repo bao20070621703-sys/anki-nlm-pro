@@ -305,19 +305,42 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     entry.example || secondaryFreeDict.example || wiktionaryData.example || '';
   const combinedVi = entry.vietnameseMeaning || viMeaning || '';
 
-  // Strict English-only verification: if the user did not supply an English definition,
-  // the term MUST exist in an English dictionary (Free Dictionary API or English Wiktionary)
+  // Strict English-only verification:
+  // - Single words without user-supplied English meaning must exist in an English dictionary.
+  // - Multi-word English phrases/collocations (e.g. "brink of extinction") are valid if the full phrase
+  //   is in an English dictionary, OR the user supplied a meaning, OR a core content word in the phrase is valid English.
   if (!combinedEn.trim()) {
-    return {
-      ...entry,
-      cambridgeUrl,
-      isComplete: false,
-      invalid: true,
-      invalidReasonVi:
-        'Không tìm thấy trong từ điển tiếng Anh (có thể sai chính tả hoặc không phải tiếng Anh).',
-      invalidReasonEn:
-        'Not found in English dictionaries (possibly misspelled or not an English term).',
-    };
+    let isValidEnglishPhrase = false;
+    if (isMultiWord) {
+      if (entry.vietnameseMeaning?.trim()) {
+        isValidEnglishPhrase = true;
+      } else {
+        const contentTokens = entry.word
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((tk) => tk.length >= 4 && /^[a-z]+$/.test(tk));
+        if (contentTokens.length > 0) {
+          const probe = await fetchFreeDictionaryApi(contentTokens[0]);
+          if (probe.englishMeaning) {
+            isValidEnglishPhrase = true;
+          }
+        }
+      }
+    }
+
+    if (!isValidEnglishPhrase) {
+      return {
+        ...entry,
+        cambridgeUrl,
+        isComplete: false,
+        invalid: true,
+        invalidReasonVi:
+          'Không tìm thấy trong từ điển tiếng Anh (có thể sai chính tả hoặc không phải tiếng Anh).',
+        invalidReasonEn:
+          'Not found in English dictionaries (possibly misspelled or not an English term).',
+      };
+    }
   }
 
   const entryType = entry.entryType || detectEntryType(entry.word, combinedPos, combinedEn);

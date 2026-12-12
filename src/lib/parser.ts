@@ -26,7 +26,7 @@ const WORD_COLON_OR_DASH_HEADER_REGEX =
   /^([A-Za-z][A-Za-z\s'’/-]{0,65}?)\s*(?:[:：]|[-–—]|=>|->)\s+(.+)$/;
 
 const LABEL_PATTERN =
-  /^(word|từ|từ vựng|term|vocab|en|english|english meaning|simple meaning|nghĩa anh|nghĩa tiếng anh|definition|def|định nghĩa|vi|vietnamese|nghĩa việt|nghĩa tiếng việt|nghĩa|meaning|ex|example|basic example|simple example|short example|usage example|example sentence|ví dụ|ví dụ câu|vd|sentence|e\.g\.|cambridge dictionary|oxford dictionary|dictionary|link|link tham khảo|cambridge|url|ipa|phiên âm|pronunciation|pos|loại từ|từ loại|part of speech|cefr|level|cấp độ|trình độ)\s*[:：]\s*(.*)$/i;
+  /^(word|từ|từ vựng|term|vocab|en|english|english meaning|simple meaning|nghĩa anh|nghĩa tiếng anh|definition|def|định nghĩa|vi|vietnamese|nghĩa việt|nghĩa tiếng việt|nghĩa|meaning|ex|example|basic example|simple example|short example|usage example|example sentence|ví dụ|ví dụ câu|vd|sentence|e\.g\.|cambridge dictionary|link cambridge|oxford dictionary|dictionary|link|link tham khảo|cambridge|url|ipa|phiên âm|pronunciation|pos|loại từ|từ loại|part of speech|cefr|level|cấp độ|trình độ)\s*[:：]\s*(.*)$/i;
 
 export function buildCambridgeUrl(word: string): string {
   const slug = word
@@ -449,7 +449,15 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
         key === 'def' ||
         key === 'định nghĩa'
       ) {
-        current.englishMeaning = rawValue.replace(/["”]+$/, '').trim();
+        const cleanedVal = rawValue.replace(/["”]+$/, '').trim();
+        // Handle inline "Definition... → Example sentence..."
+        const arrowEx = cleanedVal.split(/\s*(?:→|->)\s+/);
+        if (arrowEx.length >= 2 && !current.example && arrowEx[1].split(/\s+/).length >= 4) {
+          current.englishMeaning = arrowEx[0].trim();
+          current.example = arrowEx.slice(1).join(' → ').trim();
+        } else {
+          current.englishMeaning = cleanedVal;
+        }
       } else if (
         key === 'vi' ||
         key === 'vietnamese' ||
@@ -459,7 +467,14 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
         key === 'meaning'
       ) {
         if (key === 'meaning' && !VIETNAMESE_CHAR_REGEX.test(rawValue) && !current.englishMeaning) {
-          current.englishMeaning = rawValue;
+          const cleanedVal = rawValue.replace(/["”]+$/, '').trim();
+          const arrowEx = cleanedVal.split(/\s*(?:→|->)\s+/);
+          if (arrowEx.length >= 2 && !current.example && arrowEx[1].split(/\s+/).length >= 4) {
+            current.englishMeaning = arrowEx[0].trim();
+            current.example = arrowEx.slice(1).join(' → ').trim();
+          } else {
+            current.englishMeaning = cleanedVal;
+          }
         } else {
           current.vietnameseMeaning = rawValue;
         }
@@ -480,6 +495,7 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
         current.example = rawValue.replace(/["”]+$/, '').trim();
       } else if (
         key === 'cambridge dictionary' ||
+        key === 'link cambridge' ||
         key === 'oxford dictionary' ||
         key === 'dictionary' ||
         key === 'link' ||
@@ -488,7 +504,13 @@ function parseLabeledBlocks(lines: string[], skipped: SkippedItem[]): ParsedEntr
         key === 'url'
       ) {
         const { url } = extractUrlFromText(rawValue);
-        current.cambridgeUrl = url || rawValue;
+        if (url) {
+          current.cambridgeUrl = url;
+        } else if (rawValue && /^[A-Za-z][A-Za-z\s-]{0,60}$/.test(rawValue)) {
+          current.cambridgeUrl = buildCambridgeUrl(rawValue);
+        } else {
+          current.cambridgeUrl = rawValue;
+        }
       } else if (key === 'ipa' || key === 'phiên âm' || key === 'pronunciation') {
         current.ipa = rawValue;
       } else if (key === 'pos' || key === 'loại từ' || key === 'từ loại' || key === 'part of speech') {
@@ -640,9 +662,9 @@ function parseSingleLine(line: string): ParsedEntry | null {
 export function parseVocabularyDetailed(text: string): ParseResult {
   const normalized = text
     .replace(/\r\n/g, '\n')
-    // Split inline labels that accidentally landed on the same line (e.g. "...like you. Basic example: ...")
+    // Split inline labels that landed on the same line (e.g. "bờ vực tuyệt chủng Link Cambridge: brink Meaning: ...")
     .replace(
-      /([^\n])\s+((?:Basic example|Simple example|Example sentence|Cambridge Dictionary|Simple meaning)\s*[:：])/gi,
+      /([^\n])\s+((?:Link Cambridge|Cambridge Dictionary|Simple meaning|English meaning|Meaning|Basic example|Simple example|Example sentence|Example|Ví dụ)\s*[:：])/gi,
       '$1\n$2'
     )
     .trim()
