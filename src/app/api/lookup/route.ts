@@ -4,6 +4,21 @@ import { classifyTopic, detectEntryType } from '@/lib/classifier';
 import { buildCambridgeUrl, isEntryComplete } from '@/lib/parser';
 import { CefrLevel, EntryType, ParsedEntry } from '@/lib/types';
 
+type LookupStatus = 'ok' | 'not_found' | 'transient_error';
+
+interface LookupResult {
+  data: Partial<ParsedEntry>;
+  status: LookupStatus;
+}
+
+const STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'into', 'from', 'that', 'this', 'your', 'our',
+  'their', 'his', 'her', 'its', 'are', 'was', 'were', 'been', 'have', 'has',
+  'had', 'not', 'but', 'all', 'any', 'can', 'will', 'would', 'should', 'could',
+  'about', 'after', 'before', 'over', 'under', 'out', 'off', 'one', 'two',
+  'something', 'someone', 'somebody', 'thing', 'object',
+]);
+
 function cleanText(text: string): string {
   return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -30,7 +45,7 @@ function entryTypeToDefaultPos(type: EntryType): string {
   }
 }
 
-async function fetchFreeDictionaryApi(word: string): Promise<Partial<ParsedEntry>> {
+async function fetchFreeDictionaryApi(word: string): Promise<LookupResult> {
   try {
     const res = await fetch(
       `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.trim())}`,
@@ -39,10 +54,17 @@ async function fetchFreeDictionaryApi(word: string): Promise<Partial<ParsedEntry
         cache: 'no-store',
       }
     );
-    if (!res.ok) return {};
+    if (res.status === 404) {
+      return { data: {}, status: 'not_found' };
+    }
+    if (res.status === 429 || res.status >= 500 || !res.ok) {
+      return { data: {}, status: 'transient_error' };
+    }
 
     const data = await res.json();
-    if (!Array.isArray(data) || data.length === 0) return {};
+    if (!Array.isArray(data) || data.length === 0) {
+      return { data: {}, status: 'not_found' };
+    }
 
     const first = data[0];
     let ipa = typeof first.phonetic === 'string' ? first.phonetic : '';
@@ -92,18 +114,21 @@ async function fetchFreeDictionaryApi(word: string): Promise<Partial<ParsedEntry
     }
 
     return {
-      partOfSpeech: (bestPos || fallbackPos) || undefined,
-      ipa: ipa ? formatIpa(ipa) : undefined,
-      audioUrl: audioUrl || undefined,
-      englishMeaning: (bestDef || fallbackDef) || undefined,
-      example: bestExample || undefined,
+      status: 'ok',
+      data: {
+        partOfSpeech: (bestPos || fallbackPos) || undefined,
+        ipa: ipa ? formatIpa(ipa) : undefined,
+        audioUrl: audioUrl || undefined,
+        englishMeaning: (bestDef || fallbackDef) || undefined,
+        example: bestExample || undefined,
+      },
     };
   } catch {
-    return {};
+    return { data: {}, status: 'transient_error' };
   }
 }
 
-async function fetchWiktionaryFallback(word: string): Promise<Partial<ParsedEntry>> {
+async function fetchWiktionaryFallback(word: string): Promise<LookupResult> {
   try {
     // Wiktionary REST API uses underscores for multi-word idioms, phrases & phrasal verbs
     const wiktionaryKey = word.trim().toLowerCase().replace(/\s+/g, '_');
@@ -118,11 +143,18 @@ async function fetchWiktionaryFallback(word: string): Promise<Partial<ParsedEntr
         cache: 'no-store',
       }
     );
-    if (!res.ok) return {};
+    if (res.status === 404) {
+      return { data: {}, status: 'not_found' };
+    }
+    if (res.status === 429 || res.status >= 500 || !res.ok) {
+      return { data: {}, status: 'transient_error' };
+    }
 
     const data = await res.json();
     const enSections = Array.isArray(data?.en) ? data.en : [];
-    if (enSections.length === 0) return {};
+    if (enSections.length === 0) {
+      return { data: {}, status: 'not_found' };
+    }
 
     let fallbackPos = '';
     let fallbackDef = '';
@@ -158,12 +190,15 @@ async function fetchWiktionaryFallback(word: string): Promise<Partial<ParsedEntr
     }
 
     return {
-      partOfSpeech: (bestPos || fallbackPos) || undefined,
-      englishMeaning: (bestDef || fallbackDef) || undefined,
-      example: bestExample || undefined,
+      status: 'ok',
+      data: {
+        partOfSpeech: (bestPos || fallbackPos) || undefined,
+        englishMeaning: (bestDef || fallbackDef) || undefined,
+        example: bestExample || undefined,
+      },
     };
   } catch {
-    return {};
+    return { data: {}, status: 'transient_error' };
   }
 }
 
@@ -247,16 +282,17 @@ async function fetchVietnameseMeaning(word: string): Promise<string | undefined>
 }
 
 async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
-  const cambridgeUrl = entry.cambridgeUrl?.trim() || buildCambridgeUrl(entry.word);
+  const trimmedWord = entry.word.trim();
+  const cambridgeUrl = entry.cambridgeUrl?.trim() || buildCambridgeUrl(trimmedWord);
 
   // Smart skip: if all 4 required fields are already supplied, skip remote lookup
   if (isEntryComplete({ ...entry, cambridgeUrl })) {
     const entryType =
-      entry.entryType || detectEntryType(entry.word, entry.partOfSpeech, entry.englishMeaning);
+      entry.entryType || detectEntryType(trimmedWord, entry.partOfSpeech, entry.englishMeaning);
     const topicId =
       entry.topicId ||
       classifyTopic({
-        word: entry.word,
+        word: trimmedWord,
         englishMeaning: entry.englishMeaning,
         vietnameseMeaning: entry.vietnameseMeaning,
         example: entry.example,
@@ -273,28 +309,46 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     };
   }
 
-  const isMultiWord = entry.word.trim().includes(' ');
+  const isMultiWord = trimmedWord.includes(' ');
+  const isCompoundOrMulti = isMultiWord || trimmedWord.includes('-');
   const explicitCefr =
-    entry.cefr && entry.cefr !== 'UNKNOWN' ? entry.cefr : lookupExplicitCefr(entry.word);
+    entry.cefr && entry.cefr !== 'UNKNOWN' ? entry.cefr : lookupExplicitCefr(trimmedWord);
 
-  const [freeDictData, wiktionaryFirst, viMeaning, freq] = await Promise.all([
-    isMultiWord ? Promise.resolve<Partial<ParsedEntry>>({}) : fetchFreeDictionaryApi(entry.word),
-    isMultiWord ? fetchWiktionaryFallback(entry.word) : Promise.resolve<Partial<ParsedEntry>>({}),
-    entry.vietnameseMeaning ? Promise.resolve(entry.vietnameseMeaning) : fetchVietnameseMeaning(entry.word),
-    explicitCefr || isMultiWord ? Promise.resolve(undefined) : fetchDatamuseFrequency(entry.word),
+  let hadTransientError = false;
+
+  const [freeDictRes, wiktionaryFirstRes, viMeaning, freq] = await Promise.all([
+    isMultiWord
+      ? Promise.resolve<LookupResult>({ data: {}, status: 'not_found' })
+      : fetchFreeDictionaryApi(trimmedWord),
+    isMultiWord
+      ? fetchWiktionaryFallback(trimmedWord)
+      : Promise.resolve<LookupResult>({ data: {}, status: 'not_found' }),
+    entry.vietnameseMeaning ? Promise.resolve(entry.vietnameseMeaning) : fetchVietnameseMeaning(trimmedWord),
+    explicitCefr || isCompoundOrMulti
+      ? Promise.resolve(undefined)
+      : fetchDatamuseFrequency(trimmedWord),
   ]);
 
-  let wiktionaryData = wiktionaryFirst;
-  let secondaryFreeDict = freeDictData;
+  if (freeDictRes.status === 'transient_error' || wiktionaryFirstRes.status === 'transient_error') {
+    hadTransientError = true;
+  }
+
+  let wiktionaryData = wiktionaryFirstRes.data;
+  let secondaryFreeDict = freeDictRes.data;
+
   if (!isMultiWord) {
     const needsSecondary =
-      !(entry.englishMeaning || freeDictData.englishMeaning) ||
-      !(entry.example || freeDictData.example);
+      !(entry.englishMeaning || freeDictRes.data.englishMeaning) ||
+      !(entry.example || freeDictRes.data.example);
     if (needsSecondary) {
-      wiktionaryData = await fetchWiktionaryFallback(entry.word);
+      const wikRes = await fetchWiktionaryFallback(trimmedWord);
+      if (wikRes.status === 'transient_error') hadTransientError = true;
+      wiktionaryData = wikRes.data;
     }
-  } else if (!(entry.englishMeaning || wiktionaryFirst.englishMeaning)) {
-    secondaryFreeDict = await fetchFreeDictionaryApi(entry.word);
+  } else if (!(entry.englishMeaning || wiktionaryFirstRes.data.englishMeaning)) {
+    const fdRes = await fetchFreeDictionaryApi(trimmedWord);
+    if (fdRes.status === 'transient_error') hadTransientError = true;
+    secondaryFreeDict = fdRes.data;
   }
 
   const combinedPos =
@@ -305,31 +359,38 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     entry.example || secondaryFreeDict.example || wiktionaryData.example || '';
   const combinedVi = entry.vietnameseMeaning || viMeaning || '';
 
-  // Strict English-only verification:
-  // - Single words without user-supplied English meaning must exist in an English dictionary.
-  // - Multi-word English phrases/collocations (e.g. "brink of extinction") are valid if the full phrase
-  //   is in an English dictionary, OR the user supplied a meaning, OR a core content word in the phrase is valid English.
+  // Strict yet fair English verification:
+  // - Never falsely reject words due to upstream 429/5xx/timeout errors.
+  // - Single words are valid if confirmed by dictionary OR Datamuse frequency.
+  // - Hyphenated compounds & multi-word phrases/idioms/phrasal verbs are valid if
+  //   a user/translation meaning exists OR any core content token is valid English.
   if (!combinedEn.trim()) {
-    let isValidEnglishPhrase = false;
-    if (isMultiWord) {
-      if (entry.vietnameseMeaning?.trim()) {
-        isValidEnglishPhrase = true;
+    let isValidEnglishTerm = hadTransientError || (!isCompoundOrMulti && freq !== undefined);
+
+    if (!isValidEnglishTerm && isCompoundOrMulti) {
+      if (entry.vietnameseMeaning?.trim() || combinedVi.trim()) {
+        isValidEnglishTerm = true;
       } else {
-        const contentTokens = entry.word
-          .trim()
+        const contentTokens = trimmedWord
           .toLowerCase()
-          .split(/\s+/)
-          .filter((tk) => tk.length >= 4 && /^[a-z]+$/.test(tk));
-        if (contentTokens.length > 0) {
-          const probe = await fetchFreeDictionaryApi(contentTokens[0]);
-          if (probe.englishMeaning) {
-            isValidEnglishPhrase = true;
+          .split(/[\s-]+/)
+          .filter((tk) => tk.length >= 3 && /^[a-z]+$/.test(tk) && !STOPWORDS.has(tk))
+          .slice(0, 2);
+
+        for (const tok of contentTokens) {
+          const [dmFreq, fdProbe] = await Promise.all([
+            fetchDatamuseFrequency(tok),
+            fetchFreeDictionaryApi(tok),
+          ]);
+          if (dmFreq !== undefined || fdProbe.status !== 'not_found') {
+            isValidEnglishTerm = true;
+            break;
           }
         }
       }
     }
 
-    if (!isValidEnglishPhrase) {
+    if (!isValidEnglishTerm) {
       return {
         ...entry,
         cambridgeUrl,
@@ -343,18 +404,18 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     }
   }
 
-  const entryType = entry.entryType || detectEntryType(entry.word, combinedPos, combinedEn);
+  const entryType = entry.entryType || detectEntryType(trimmedWord, combinedPos, combinedEn);
   const resolvedPos = combinedPos || entryTypeToDefaultPos(entryType);
 
-  let resolvedCefr: CefrLevel = explicitCefr || resolveCefrLevel(entry.word, freq);
-  if (resolvedCefr === 'UNKNOWN' && isMultiWord) {
+  let resolvedCefr: CefrLevel = explicitCefr || resolveCefrLevel(trimmedWord, freq);
+  if (resolvedCefr === 'UNKNOWN' && isCompoundOrMulti) {
     resolvedCefr = entryType === 'idiom' ? 'C1' : 'B2';
   }
 
   const topicId =
     entry.topicId ||
     classifyTopic({
-      word: entry.word,
+      word: trimmedWord,
       englishMeaning: combinedEn,
       vietnameseMeaning: combinedVi,
       example: combinedEx,
@@ -363,7 +424,7 @@ async function enrichEntry(entry: ParsedEntry): Promise<ParsedEntry> {
     });
 
   const merged: ParsedEntry = {
-    word: entry.word.trim(),
+    word: trimmedWord,
     partOfSpeech: resolvedPos,
     entryType,
     topicId,
@@ -429,12 +490,15 @@ export async function POST(request: NextRequest) {
       .slice(0, 100);
 
     const results: ParsedEntry[] = [];
-    const CHUNK_SIZE = 4;
+    const CHUNK_SIZE = 3;
 
     for (let i = 0; i < sanitized.length; i += CHUNK_SIZE) {
       const chunk = sanitized.slice(i, i + CHUNK_SIZE);
       const enrichedChunk = await Promise.all(chunk.map((item) => enrichEntry(item)));
       results.push(...enrichedChunk);
+      if (i + CHUNK_SIZE < sanitized.length) {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
     }
 
     return NextResponse.json({ entries: results });
